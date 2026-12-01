@@ -33,7 +33,12 @@ jobs:
         working-directory: chatterino
         run: |
           $ErrorActionPreference = 'Stop'
-          $actual = (Get-FileHash ../chatterino2-2.5.6-audit.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          # Windows checkout may convert LF to CRLF. Normalize the text patch
+          # back to the original repository bytes before verifying its hash.
+          $patchFile = (Resolve-Path ../chatterino2-2.5.6-audit.patch).Path
+          $patchText = [System.IO.File]::ReadAllText($patchFile)
+          [System.IO.File]::WriteAllText($patchFile, $patchText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $actual = (Get-FileHash $patchFile -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne 'ff7812ca676de788f32b52d440dbb865a009d4ede5021c0029f798131b22e76b') {
             throw "Patch integrity check failed: $actual"
           }
