@@ -1,0 +1,124 @@
+name: Chatterino 2.5.6 - Custom Windows Portable
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-chatterino-windows.yml"
+      - "chatterino2-2.5.6-audit.patch"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Windows x64 Release
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Checkout build inputs
+        uses: actions/checkout@v4
+
+      - name: Download Chatterino v2.5.6 and all Git submodules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git -c core.autocrlf=false clone --branch v2.5.6 --depth 1 --recurse-submodules https://github.com/Chatterino/chatterino2.git chatterino
+          if ($LASTEXITCODE -ne 0) { throw 'Cloning Chatterino or its submodules failed.' }
+          git -C chatterino submodule status --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule checkout failed.' }
+
+      - name: Verify and apply audited changes
+        shell: pwsh
+        working-directory: chatterino
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (Get-FileHash ../chatterino2-2.5.6-audit.patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne 'ff7812ca676de788f32b52d440dbb865a009d4ede5021c0029f798131b22e76b') {
+            throw "Patch integrity check failed: $actual"
+          }
+          git apply --check ../chatterino2-2.5.6-audit.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Patch does not match v2.5.6.' }
+          git apply ../chatterino2-2.5.6-audit.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Applying the audit patch failed.' }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Qt 6.8.3 (MSVC 64-bit)
+        uses: jurplel/install-qt-action@v4.3.0
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          modules: qtimageformats
+          cache: true
+
+      - name: Activate MSVC build tools
+        uses: ilammy/msvc-dev-cmd@v1.13.0
+
+      - name: Install Conan 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --user conan==2.33.0
+          if ($LASTEXITCODE -ne 0) { throw 'Conan installation failed.' }
+          $scripts = python -c "import site,sys; print(site.USER_BASE + '\Python' + str(sys.version_info.major) + str(sys.version_info.minor) + '\Scripts')"
+          $scripts | Out-File -FilePath $Env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install C++ dependencies
+        shell: pwsh
+        working-directory: chatterino
+        run: |
+          $ErrorActionPreference = 'Stop'
+          conan profile detect -f
+          if ($LASTEXITCODE -ne 0) { throw 'Conan profile detection failed.' }
+          New-Item -ItemType Directory -Force build | Out-Null
+          Push-Location build
+          try {
+            conan install .. -s build_type=Release -c tools.cmake.cmaketoolchain:generator="NMake Makefiles" --build=missing --output-folder=. -o with_openssl3=True
+            if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+          } finally { Pop-Location }
+
+      - name: Configure CMake and compile Windows EXE
+        shell: pwsh
+        working-directory: chatterino/build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=conan_toolchain.cmake -DUSE_PRECOMPILED_HEADERS=ON -DBUILD_WITH_CRASHPAD=OFF -DCHATTERINO_UPDATER=OFF -DCHATTERINO_NIGHTLY_BUILD=OFF -DFORCE_JSON_GENERATION=OFF -DSKIP_JSON_GENERATION=ON -DCHATTERINO_PLUGINS=ON -DCHATTERINO_SPELLCHECK=ON ..
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
+          nmake /S /NOLOGO
+          if ($LASTEXITCODE -ne 0) { throw 'C++ compilation failed.' }
+          if (-not (Test-Path bin/chatterino.exe)) { throw 'Compiled chatterino.exe was not found.' }
+
+      - name: Package portable EXE and required DLLs
+        shell: pwsh
+        working-directory: chatterino/build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force Chatterino2 | Out-Null
+          windeployqt bin/chatterino.exe --release --no-compiler-runtime --no-translations --no-opengl-sw --dir Chatterino2/
+          if ($LASTEXITCODE -ne 0) { throw 'Qt DLL deployment failed.' }
+          Copy-Item bin/chatterino.exe Chatterino2/chatterino.exe -Force
+          Copy-Item ../LICENSE Chatterino2/LICENSE.txt -Force
+          & ../.CI/deploy-crt.ps1 Chatterino2
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC runtime deployment failed.' }
+          if (-not (Test-Path Chatterino2/chatterino.exe)) { throw 'Packaged EXE was not found.' }
+          Get-ChildItem Chatterino2 | Select-Object Name, Length
+
+      - name: Create downloadable Windows package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path chatterino/build/Chatterino2 -DestinationPath Chatterino-2.5.6-Custom-Windows-x64.zip -Force
+          if (-not (Test-Path Chatterino-2.5.6-Custom-Windows-x64.zip)) { throw 'Portable ZIP was not created.' }
+
+      - name: Upload compiled Windows application
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chatterino-2.5.6-Custom-Windows-x64
+          path: Chatterino-2.5.6-Custom-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
