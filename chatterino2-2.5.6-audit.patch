@@ -1,0 +1,588 @@
+diff --git a/AUDIT_REPORT.md b/AUDIT_REPORT.md
+new file mode 100644
+index 0000000..836492c
+--- /dev/null
++++ b/AUDIT_REPORT.md
+@@ -0,0 +1,58 @@
++# Chatterino 2.5.6 — gezieltes Code-Audit und Patch
++
++**Stand:** 1. Dezember 2026
++
++**Basis:** vom Nutzer hochgeladenes Quellcodearchiv `chatterino2-2.5.6.zip`
++
++**Umfang:** gezielte statische Prüfung und lokale Änderungen am C++-Quellcode. **Kein vollständiges Security-Audit und kein erfolgreich kompilierter Chatterino-Build.**
++
++## Überblick
++
++Chatterino ist ein Qt-Widgets-Desktopclient für Twitch. Die Codebasis enthält unter anderem Twitch-IRC-/EventSub-Anbindung, API-/Netzwerkschicht, Chat-Rendering, Emotes, Einstellungen, Lua-Plugins, Benachrichtigungen, externe Player und C++-Tests. Die Änderungen unten sind bewusst klein gehalten und auf konkret identifizierbare Fehler fokussiert; sie stellen **keine generelle Performance-Steigerung** dar.
++
++## Korrigierte Stellen
++
++| Bereich | Befund im Ausgangscode | Änderung | Einordnung |
++| --- | --- | --- | --- |
++| `src/util/StreamLink.cpp` | `openStreamlink()` erzeugt ein `QProcess` mit `new`. Bei `startDetached()` wird kein reguläres `finished()`-Signal für den Startprozess erwartet, sodass die Instanz nicht durch die vorhandenen Signal-Handler entsorgt wird. | Lokal verwaltetes `std::unique_ptr<QProcess>`; deterministische Freigabe nach dem Startversuch. | Ressourcenverbrauch / möglicher Objekt-Leak |
++| `src/util/StreamLink.cpp/.hpp` | Bei einem isolierten `best)`-Token kann `split.at(--i)` den Index `-1` lesen; die Erkennung setzt außerdem voraus, dass die Qualitätsliste die letzte Ausgabelinie ist. | Separat testbarer Parser mit Indexschutz und Suche nach der letzten gültigen Liste; leere und fehlerhafte Optionen werden ignoriert. | Absturzschutz / Robustheit |
++| `src/util/FuzzyConvert.cpp` | `toInt()`-/`toFloat()`-Fehler werden ohne Erfolgsflag wie gültige Werte behandelt; Zahlen außerhalb des Bereichs können zu Null/ungültigen Werten werden. | Konvertierung mit `ok`-Prüfung; nicht-endliche Floatwerte werden verworfen. | Korrekte Konfiguration |
++| `src/util/FuzzyConvert.cpp` | Bei Eingaben wie `0,75x` wurde nur `0` erkannt, weil ausschließlich Punkte als Dezimaltrennzeichen akzeptiert wurden. | Komma und Punkt als Dezimaltrennzeichen akzeptiert. | Bedienbarkeit |
++| `src/util/IncognitoBrowser.cpp/.hpp` | Unbekannte bzw. nicht gefundene Standardbrowser konnten mit leerem Privatmodus-Parameter gestartet werden. | Explizite Prüfung von Browserprogramm und Privatmodus-Schalter; bei fehlender Unterstützung `false`. | Saubere Fehlerbehandlung |
++| `src/singletons/Settings.hpp`, `src/widgets/settingspages/GeneralPage.cpp`, `src/widgets/splits/Split.cpp`, `src/singletons/Toasts.cpp` | Der Privatmodus wurde beim Öffnen von Twitch-Streams/Playern aus Splits oder Toasts nicht einheitlich berücksichtigt. | Zentrale Browserfunktion und zusätzliche Einstellung `openStreamsIncognito` (standardmäßig `true`, nur aktiv wenn `openLinksIncognito` eingeschaltet ist). Kein stiller Wechsel in ein normales Fenster, falls ein privates Fenster nicht gestartet werden kann. | Datenschutz / Verhalten |
++| `lib/twitch-eventsub-ws/tests/*` | Testpfad wird über `__FILE__` ermittelt; das scheitert unter anderem bei `-ffile-prefix-map`. | Ressourcenpfad wird von CMake als Compile-Definition übergeben. | Build-/Test-Portabilität |
++
++## Neue Tests
++
++- `tests/src/StreamLink.cpp`: Standardqualitäten, kombinierte `(worst, best)`-Markierung, fehlerhafte Liste ohne `at(-1)`, zusätzliche Diagnosezeilen.
++- `tests/src/FuzzyConvert.cpp`: normale Ganz-/Dezimalwerte, deutsches Dezimalkomma, ungültige und übergroße Ganz-/Dezimalwerte.
++- Testdateien sind in `tests/CMakeLists.txt` eingetragen.
++
++**Wichtig:** Diese sechs C++-Testfälle wurden angelegt, aber **nicht ausgeführt**: Die lokale Umgebung hat weder Qt 6 noch mehrere für den Gesamtbuild notwendige Submodule.
++
++## Tatsächlich ausgeführte Prüfungen
++
++| Prüfung | Status |
++| --- | --- |
++| Original-ZIP strukturell inspiziert (1.767 Archiveinträge, ca. 11,2 MB entpackter Inhalt) | OK |
++| CMake-Konfiguration des Originalprojekts | Nicht möglich: `Qt6Config.cmake` fehlt |
++| `git diff --check` | OK |
++| Isolierter CMake/C++-Test, der den neuen EventSub-Ressourcenpfad auch mit `-ffile-prefix-map` kompiliert und ausliest | OK |
++| Anwenden des gelieferten Patchs auf frisch entpackte Originalquellen | Prüfung im Paketierungsprozess |
++| Kompletter Windows-Build, GUI-Start, Twitch-Login, Live-Netzwerk, vollständige Testsuite | Nicht ausgeführt |
++| CPU-/RAM-Optimierung per Profiling | Nicht durchgeführt; keine belastbaren Benchmarkdaten |
++
++## Offene Risiken und Prioritäten für einen vollständigen zweiten Audit
++
++1. **Build-Reproduzierbarkeit:** Das hochgeladene GitHub-Quellcodearchiv enthält leere Submodul-Verzeichnisse (u. a. `lib/libcommuni`, `lib/settings`, `lib/qtkeychain`). Für einen vollständigen Build sind die passenden Submodulstände und eine Qt-6-Toolchain erforderlich.
++2. **Bekannter Clang-23-Buildfehler:** Für v2.5.6 gibt es einen upstream gemeldeten EventSub-JSON-Generatorfehler ([Issue #7412](https://github.com/Chatterino/chatterino2/issues/7412)). Der gemeldete Workaround ist `-DSKIP_JSON_GENERATION=ON` mit den bereits generierten Quelldateien. **Dieser Generatorfehler wurde hier nicht behoben.**
++3. **Weitere Angriffs-/Fehlerflächen:** Lua-Plugin-Rechte, Netzwerkwiederverbindungen, asynchrone Objektlebensdauer, Caches und Updater bedürfen einer eigenen sicherheits- bzw. nebenläufigkeitsorientierten Review.
++4. **Performance:** Chatlayout, Emote-Caches, Bilddekodierung und Twitch-Eventverarbeitung müssten mit einem vollständigen Release-Build instrumentiert und vor/nach Optimierungen gemessen werden. Ohne Messwerte wären pauschale FPS-/RAM-Versprechen unseriös.
++
++## Weiterverwenden
++
++**ZIP:** Das Archiv enthält die überarbeitete Quellcodebasis und diesen Bericht; keine Windows-EXE. Die fehlenden Git-Submodule wurden nicht nachträglich erfunden oder durch fremde Versionen ersetzt.
++
++**Patch:** `chatterino2-2.5.6-audit.patch` enthält sämtliche vorgenommenen Änderungen und kann auf die *entsprechende* Original-Codebasis mit `git apply` angewandt werden. Für den eigentlichen Build am einfachsten die offizielle Chatterino-Quelle mit passenden Submodulen auschecken, Patch anwenden und dann den passenden [Windows-Build-Anweisungen](https://github.com/Chatterino/chatterino2/blob/master/BUILDING_ON_WINDOWS.md) folgen. Versionsabweichungen vor dem Anwenden kontrollieren.
++
++**Hinweis zu externen Quellen:** Chatterinos offizielle Versionshistorie bestätigt 2.5.6 (4. Oktober 2026) als stabile Version: <https://www.chatterino.com/changelog>. Der EventSub-Testpfadfehler ist upstream dokumentiert: <https://github.com/Chatterino/chatterino2/issues/7411>.
+diff --git a/lib/twitch-eventsub-ws/tests/CMakeLists.txt b/lib/twitch-eventsub-ws/tests/CMakeLists.txt
+index 7c1e980..434d5da 100644
+--- a/lib/twitch-eventsub-ws/tests/CMakeLists.txt
++++ b/lib/twitch-eventsub-ws/tests/CMakeLists.txt
+@@ -14,6 +14,12 @@ endif()
+ 
+ target_link_libraries(${PROJECT_NAME} PRIVATE twitch-eventsub-ws GTest::gtest_main)
+ 
++# __FILE__ can be rewritten by -ffile-prefix-map (reproducible builds).
++# Pass the real resource directory at configure time for test discovery.
++target_compile_definitions(${PROJECT_NAME} PRIVATE
++    CHATTERINO_EVENTSUB_TEST_RESOURCES=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/messages\"
++)
++
+ set_target_properties(${PROJECT_NAME}
+     PROPERTIES
+         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+diff --git a/lib/twitch-eventsub-ws/tests/src/parse.cpp b/lib/twitch-eventsub-ws/tests/src/parse.cpp
+index 5b93394..6a971a8 100644
+--- a/lib/twitch-eventsub-ws/tests/src/parse.cpp
++++ b/lib/twitch-eventsub-ws/tests/src/parse.cpp
+@@ -14,8 +14,7 @@ using namespace chatterino::eventsub::lib;
+ 
+ std::filesystem::path baseDir()
+ {
+-    std::filesystem::path snapshotDir(__FILE__);
+-    return snapshotDir.parent_path().parent_path() / "resources" / "messages";
++    return std::filesystem::path(CHATTERINO_EVENTSUB_TEST_RESOURCES);
+ }
+ 
+ std::filesystem::path filePath(std::string_view name)
+diff --git a/src/singletons/Settings.hpp b/src/singletons/Settings.hpp
+index ce4502c..3b9526f 100644
+--- a/src/singletons/Settings.hpp
++++ b/src/singletons/Settings.hpp
+@@ -728,6 +728,9 @@ public:
+         "/misc/chatSendProtocol", ChatSendProtocol::Default};
+ 
+     BoolSetting openLinksIncognito = {"/misc/openLinksIncognito", 0};
++    // Allow stream pages/players to keep their normal browser session even
++    // when other chat links open privately.
++    BoolSetting openStreamsIncognito = {"/misc/openStreamsIncognito", true};
+ 
+     EnumSetting<ThumbnailPreviewMode> emotesTooltipPreview = {
+         "/misc/emotesTooltipPreview",
+diff --git a/src/singletons/Toasts.cpp b/src/singletons/Toasts.cpp
+index fd47733..3322700 100644
+--- a/src/singletons/Toasts.cpp
++++ b/src/singletons/Toasts.cpp
+@@ -16,6 +16,7 @@
+ #include "singletons/Settings.hpp"
+ #include "singletons/StreamerMode.hpp"
+ #include "util/CustomPlayer.hpp"
++#include "util/IncognitoBrowser.hpp"
+ #include "util/StreamLink.hpp"
+ #include "widgets/helper/CommonTexts.hpp"
+ 
+@@ -25,12 +26,10 @@
+ #    include <libnotify/notify.h>
+ #endif
+ 
+-#include <QDesktopServices>
+ #include <QFileInfo>
+ #include <QNetworkAccessManager>
+ #include <QNetworkReply>
+ #include <QStringBuilder>
+-#include <QUrl>
+ 
+ #include <utility>
+ 
+@@ -73,11 +72,11 @@ void performReaction(const ToastReaction &reaction, const QString &channelName)
+     switch (reaction)
+     {
+         case ToastReaction::OpenInBrowser:
+-            QDesktopServices::openUrl(
+-                QUrl(u"https://www.twitch.tv/" % channelName));
++            openTwitchStreamInBrowser(u"https://www.twitch.tv/" %
++                                      channelName);
+             break;
+         case ToastReaction::OpenInPlayer:
+-            QDesktopServices::openUrl(QUrl(TWITCH_PLAYER_URL.arg(channelName)));
++            openTwitchStreamInBrowser(TWITCH_PLAYER_URL.arg(channelName));
+             break;
+         case ToastReaction::OpenInStreamlink: {
+             openStreamlinkForChannel(channelName);
+diff --git a/src/util/FuzzyConvert.cpp b/src/util/FuzzyConvert.cpp
+index 262f9c8..a53ea51 100644
+--- a/src/util/FuzzyConvert.cpp
++++ b/src/util/FuzzyConvert.cpp
+@@ -6,32 +6,41 @@
+ 
+ #include <QRegularExpression>
+ 
++#include <cmath>
++
+ namespace chatterino {
+ 
+ int fuzzyToInt(const QString &str, int default_)
+ {
+-    static auto intFinder = QRegularExpression("[0-9]+");
++    static const QRegularExpression intFinder("[0-9]+");
+ 
+-    auto match = intFinder.match(str);
+-    if (match.hasMatch())
++    const auto match = intFinder.match(str);
++    if (!match.hasMatch())
+     {
+-        return match.captured().toInt();
++        return default_;
+     }
+ 
+-    return default_;
++    bool ok = false;
++    const int value = match.captured().toInt(&ok);
++    return ok ? value : default_;
+ }
+ 
+ float fuzzyToFloat(const QString &str, float default_)
+ {
+-    static auto floatFinder = QRegularExpression("[0-9]+(\\.[0-9]+)?");
++    // Support both "0.75" and "0,75" in user-facing settings.
++    static const QRegularExpression floatFinder("[0-9]+([.,][0-9]+)?");
+ 
+-    auto match = floatFinder.match(str);
+-    if (match.hasMatch())
++    const auto match = floatFinder.match(str);
++    if (!match.hasMatch())
+     {
+-        return match.captured().toFloat();
++        return default_;
+     }
+ 
+-    return default_;
++    QString number = match.captured();
++    number.replace(',', '.');
++    bool ok = false;
++    const float value = number.toFloat(&ok);
++    return ok && std::isfinite(value) ? value : default_;
+ }
+ 
+ }  // namespace chatterino
+diff --git a/src/util/IncognitoBrowser.cpp b/src/util/IncognitoBrowser.cpp
+index 55d4f2e..fee3970 100644
+--- a/src/util/IncognitoBrowser.cpp
++++ b/src/util/IncognitoBrowser.cpp
+@@ -3,14 +3,18 @@
+ // SPDX-License-Identifier: MIT
+ 
+ #include "util/IncognitoBrowser.hpp"
++
++#include "singletons/Settings.hpp"
+ #ifdef USEWINSDK
+ #    include "util/WindowsHelper.hpp"
+ #elif defined(Q_OS_UNIX) and !defined(Q_OS_DARWIN)
+ #    include "util/XDGHelper.hpp"
+ #endif
+ 
++#include <QDesktopServices>
+ #include <QFileInfo>
+ #include <QProcess>
++#include <QUrl>
+ #include <QVariant>
+ 
+ namespace {
+@@ -118,15 +122,35 @@ using namespace chatterino::incognitobrowser::detail;
+ 
+ bool supportsIncognitoLinks()
+ {
+-    auto browserExe = getDefaultBrowserExecutable();
+-    return !browserExe.isNull() && !getPrivateSwitch(browserExe).isNull();
++    const auto browserExe = getDefaultBrowserExecutable();
++    return !browserExe.isEmpty() && !getPrivateSwitch(browserExe).isEmpty();
+ }
+ 
+ bool openLinkIncognito(const QString &link)
+ {
+-    auto browserExe = getDefaultBrowserExecutable();
+-    return QProcess::startDetached(browserExe,
+-                                   {getPrivateSwitch(browserExe), link});
++    const auto browserExe = getDefaultBrowserExecutable();
++    if (browserExe.isEmpty())
++    {
++        return false;
++    }
++
++    const auto privateSwitch = getPrivateSwitch(browserExe);
++    if (privateSwitch.isEmpty())
++    {
++        return false;
++    }
++    return QProcess::startDetached(browserExe, {privateSwitch, link});
++}
++
++bool openTwitchStreamInBrowser(const QString &url)
++{
++    if (getSettings()->openLinksIncognito &&
++        getSettings()->openStreamsIncognito && supportsIncognitoLinks())
++    {
++        return openLinkIncognito(url);
++    }
++
++    return QDesktopServices::openUrl(QUrl(url));
+ }
+ 
+ }  // namespace chatterino
+diff --git a/src/util/IncognitoBrowser.hpp b/src/util/IncognitoBrowser.hpp
+index 88bd284..b822776 100644
+--- a/src/util/IncognitoBrowser.hpp
++++ b/src/util/IncognitoBrowser.hpp
+@@ -17,4 +17,9 @@ namespace chatterino {
+ bool supportsIncognitoLinks();
+ bool openLinkIncognito(const QString &link);
+ 
++// Open a Twitch stream or player link, respecting both privacy preferences.
++// Return false if the selected browser failed to launch; do not silently
++// downgrade a requested private window to a regular window.
++bool openTwitchStreamInBrowser(const QString &url);
++
+ }  // namespace chatterino
+diff --git a/src/util/StreamLink.cpp b/src/util/StreamLink.cpp
+index f11cdd8..8b51b0d 100644
+--- a/src/util/StreamLink.cpp
++++ b/src/util/StreamLink.cpp
+@@ -20,6 +20,7 @@
+ #include <QStringBuilder>
+ 
+ #include <functional>
++#include <memory>
+ 
+ namespace {
+ 
+@@ -99,6 +100,61 @@ QProcess *createStreamlinkProcess()
+ 
+ namespace chatterino {
+ 
++QStringList streamlink::detail::parseAvailableStreamQualities(
++    const QString &output)
++{
++    static const QString prefix = QStringLiteral("Available streams: ");
++    const auto lines = output.split('\n');
++
++    // Streamlink occasionally prints further diagnostic lines after the list.
++    for (qsizetype lineIndex = lines.size(); lineIndex > 0; --lineIndex)
++    {
++        const auto line = lines.at(lineIndex - 1).trimmed();
++        if (!line.startsWith(prefix))
++        {
++            continue;
++        }
++
++        auto tokens = line.mid(prefix.size()).split(", ", Qt::SkipEmptyParts);
++        QStringList options;
++        for (qsizetype i = tokens.size(); i > 0;)
++        {
++            QString option = tokens.at(--i).trimmed();
++            if (option == "best)")
++            {
++                // Streamlink may emit "900p (worst, best)" as two tokens.
++                // A stray "best)" must not access the preceding item at -1.
++                if (i == 0)
++                {
++                    continue;
++                }
++                option = tokens.at(--i).trimmed();
++                if (!option.endsWith(" (worst"))
++                {
++                    continue;
++                }
++                option.chop(7);
++            }
++            else if (option.endsWith(" (worst)"))
++            {
++                option.chop(8);
++            }
++            else if (option.endsWith(" (best)"))
++            {
++                option.chop(7);
++            }
++
++            if (!option.isEmpty())
++            {
++                options << option;
++            }
++        }
++        return options;
++    }
++
++    return {};
++}
++
+ void getStreamQualities(const QString &channelURL,
+                         std::function<void(QStringList)> cb)
+ {
+@@ -114,41 +170,11 @@ void getStreamQualities(const QString &channelURL,
+                 qCWarning(chatterinoStreamlink) << "Got error code" << exitCode;
+                 // return;
+             }
+-            QString lastLine = QString(p->readAllStandardOutput());
+-            lastLine = lastLine.trimmed().split('\n').last().trimmed();
+-            if (lastLine.startsWith("Available streams: "))
++            const auto options =
++                streamlink::detail::parseAvailableStreamQualities(
++                    QString::fromUtf8(p->readAllStandardOutput()));
++            if (!options.isEmpty())
+             {
+-                QStringList options;
+-                QStringList split =
+-                    lastLine.right(lastLine.length() - 19).split(", ");
+-
+-                for (auto i = split.length() - 1; i >= 0; i--)
+-                {
+-                    QString option = split.at(i);
+-                    if (option == "best)")
+-                    {
+-                        // As it turns out, sometimes, one quality option can
+-                        // be the best and worst quality at the same time.
+-                        // Since we start loop from the end, we can check
+-                        // that and act accordingly
+-                        option = split.at(--i);
+-                        // "900p60 (worst"
+-                        options << option.left(option.length() - 7);
+-                    }
+-                    else if (option.endsWith(" (worst)"))
+-                    {
+-                        options << option.left(option.length() - 8);
+-                    }
+-                    else if (option.endsWith(" (best)"))
+-                    {
+-                        options << option.left(option.length() - 7);
+-                    }
+-                    else
+-                    {
+-                        options << option;
+-                    }
+-                }
+-
+                 cb(options);
+             }
+         });
+@@ -162,7 +188,9 @@ void getStreamQualities(const QString &channelURL,
+ void openStreamlink(const QString &channelURL, const QString &quality,
+                     QStringList extraArguments)
+ {
+-    auto *proc = createStreamlinkProcess();
++    // startDetached() does not emit finished() for this QProcess. Own the
++    // launcher locally so that each invocation cannot leak a QProcess object.
++    std::unique_ptr<QProcess> proc(createStreamlinkProcess());
+     auto arguments = proc->arguments()
+                      << std::move(extraArguments) << channelURL << quality;
+ 
+diff --git a/src/util/StreamLink.hpp b/src/util/StreamLink.hpp
+index d4441d4..71f7e69 100644
+--- a/src/util/StreamLink.hpp
++++ b/src/util/StreamLink.hpp
+@@ -24,6 +24,14 @@ constexpr inline QStringView STREAMLINK_BINARY_NAME = u"streamlink.exe";
+ constexpr inline QStringView STREAMLINK_BINARY_NAME = u"streamlink";
+ #endif
+ 
++namespace streamlink::detail {
++
++// Parse Streamlink's human-readable quality list. Returns an empty list when
++// no valid list is present (e.g. on launch or network errors).
++QStringList parseAvailableStreamQualities(const QString &output);
++
++}  // namespace streamlink::detail
++
+ // Open streamlink for given channel, quality and extra arguments
+ // the "Additional arguments" are fetched and added at the beginning of the
+ // streamlink call
+diff --git a/src/widgets/settingspages/GeneralPage.cpp b/src/widgets/settingspages/GeneralPage.cpp
+index 1a1cb60..5c4c5c0 100644
+--- a/src/widgets/settingspages/GeneralPage.cpp
++++ b/src/widgets/settingspages/GeneralPage.cpp
+@@ -1322,6 +1322,11 @@ void GeneralPage::initLayout(GeneralPageView &layout)
+         SettingWidget::checkbox("Open links in incognito/private mode",
+                                 s.openLinksIncognito)
+             ->addTo(layout);
++        SettingWidget::checkbox(
++            "Open Twitch streams/players in incognito/private mode",
++            s.openStreamsIncognito)
++            ->conditionallyEnabledBy(s.openLinksIncognito)
++            ->addTo(layout);
+     }
+ 
+     SettingWidget::customCheckbox(
+diff --git a/src/widgets/splits/Split.cpp b/src/widgets/splits/Split.cpp
+index 094cbf5..76e64be 100644
+--- a/src/widgets/splits/Split.cpp
++++ b/src/widgets/splits/Split.cpp
+@@ -21,6 +21,7 @@
+ #include "singletons/Theme.hpp"
+ #include "singletons/WindowManager.hpp"
+ #include "util/CustomPlayer.hpp"
++#include "util/IncognitoBrowser.hpp"
+ #include "util/StreamLink.hpp"
+ #include "widgets/ChatterListWidget.hpp"
+ #include "widgets/dialogs/SelectChannelDialog.hpp"
+@@ -79,6 +80,7 @@ void showTutorialVideo(QWidget *parent, const QString &source,
+     window->getLayoutContainer()->setLayout(layout);
+     window->show();
+ }
++
+ }  // namespace
+ 
+ pajlada::Signals::Signal<Qt::KeyboardModifiers> Split::modifierStatusChanged;
+@@ -792,8 +794,11 @@ void Split::openChannelInBrowserPlayer(ChannelPtr channel)
+ {
+     if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(channel.get()))
+     {
+-        QDesktopServices::openUrl(
+-            QUrl(TWITCH_PLAYER_URL.arg(twitchChannel->getName())));
++        const auto playerUrl = TWITCH_PLAYER_URL.arg(twitchChannel->getName());
++        if (!openTwitchStreamInBrowser(playerUrl))
++        {
++            qCWarning(chatterinoWidget) << "Could not open Twitch player";
++        }
+     }
+ }
+ 
+@@ -1127,8 +1132,12 @@ void Split::openInBrowser()
+ 
+     if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(channel.get()))
+     {
+-        QDesktopServices::openUrl("https://www.twitch.tv/" +
+-                                  twitchChannel->getName());
++        const auto streamUrl =
++            "https://www.twitch.tv/" + twitchChannel->getName();
++        if (!openTwitchStreamInBrowser(streamUrl))
++        {
++            qCWarning(chatterinoWidget) << "Could not open Twitch stream";
++        }
+     }
+ }
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index f363f2b..1bb9513 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -53,6 +53,8 @@ set(test_SOURCES
+     ${CMAKE_CURRENT_LIST_DIR}/src/IgnoreController.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/OnceFlag.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/IncognitoBrowser.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/StreamLink.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/FuzzyConvert.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/EventSubMessages.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/WebSocketPool.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/NativeMessaging.cpp
+diff --git a/tests/src/FuzzyConvert.cpp b/tests/src/FuzzyConvert.cpp
+new file mode 100644
+index 0000000..9abace6
+--- /dev/null
++++ b/tests/src/FuzzyConvert.cpp
+@@ -0,0 +1,25 @@
++// SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
++//
++// SPDX-License-Identifier: MIT
++
++#include "util/FuzzyConvert.hpp"
++
++#include "Test.hpp"
++
++using chatterino::fuzzyToFloat;
++using chatterino::fuzzyToInt;
++
++TEST(FuzzyConvert, NormalValues)
++{
++    EXPECT_EQ(fuzzyToInt("50 characters", 7), 50);
++    EXPECT_FLOAT_EQ(fuzzyToFloat("1.5x", 7.F), 1.5F);
++    EXPECT_FLOAT_EQ(fuzzyToFloat("0,75x", 7.F), 0.75F);
++}
++
++TEST(FuzzyConvert, InvalidValuesUseFallback)
++{
++    EXPECT_EQ(fuzzyToInt("n/a", 7), 7);
++    EXPECT_EQ(fuzzyToInt("99999999999999999999999", 7), 7);
++    EXPECT_FLOAT_EQ(fuzzyToFloat("not a number", 7.F), 7.F);
++    EXPECT_FLOAT_EQ(fuzzyToFloat("9999999999999999999999999999999999999999", 7.F), 7.F);
++}
+diff --git a/tests/src/StreamLink.cpp b/tests/src/StreamLink.cpp
+new file mode 100644
+index 0000000..ab10594
+--- /dev/null
++++ b/tests/src/StreamLink.cpp
+@@ -0,0 +1,40 @@
++// SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
++//
++// SPDX-License-Identifier: MIT
++
++#include "util/StreamLink.hpp"
++
++#include "Test.hpp"
++
++using chatterino::streamlink::detail::parseAvailableStreamQualities;
++
++TEST(StreamLink, TypicalQualities)
++{
++    const auto qualities = parseAvailableStreamQualities(
++        "Available streams: 160p (worst), 360p, 720p (best)\n");
++    EXPECT_EQ(qualities, (QStringList{"720p", "360p", "160p"}));
++}
++
++TEST(StreamLink, SingleBestAndWorstQuality)
++{
++    EXPECT_EQ(parseAvailableStreamQualities(
++                  "Available streams: 900p60 (worst, best)"),
++              (QStringList{"900p60"}));
++}
++
++TEST(StreamLink, MalformedQualityList)
++{
++    // Previously: accessing tokens.at(-1) could assert/crash.
++    EXPECT_TRUE(parseAvailableStreamQualities(
++                    "Available streams: best)")
++                    .isEmpty());
++    EXPECT_TRUE(parseAvailableStreamQualities("Unavailable").isEmpty());
++}
++
++TEST(StreamLink, DiagnosticsAfterQualityList)
++{
++    EXPECT_EQ(parseAvailableStreamQualities(
++                  "some warning\nAvailable streams: audio_only (worst), "
++                  "720p (best)\nanother warning\n"),
++              (QStringList{"720p", "audio_only"}));
++}
