@@ -93,9 +93,32 @@ jobs:
         working-directory: chatterino/build
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=conan_toolchain.cmake -DUSE_PRECOMPILED_HEADERS=ON -DBUILD_WITH_CRASHPAD=OFF -DCHATTERINO_UPDATER=OFF -DCHATTERINO_NIGHTLY_BUILD=OFF -DFORCE_JSON_GENERATION=OFF -DSKIP_JSON_GENERATION=ON -DCHATTERINO_PLUGINS=ON -DCHATTERINO_SPELLCHECK=ON ..
+          # Always pass fully quoted CMake -D arguments to avoid PowerShell
+          # splitting unquoted values (particularly conan_toolchain.cmake).
+          $toolchain = Join-Path (Get-Location).Path 'conan_toolchain.cmake'
+          if (-not (Test-Path -LiteralPath $toolchain)) {
+            Get-ChildItem -Force | Select-Object Name
+            throw "Conan toolchain file not found: $toolchain"
+          }
+          Get-Command cl.exe -ErrorAction Stop | Select-Object -ExpandProperty Source
+          Get-Command nmake.exe -ErrorAction Stop | Select-Object -ExpandProperty Source
+          $configureArgs = @(
+            '-S', '..',
+            '-B', '.',
+            '-G', 'NMake Makefiles',
+            '-DCMAKE_BUILD_TYPE=Release',
+            "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain",
+            '-DUSE_PRECOMPILED_HEADERS=ON',
+            '-DBUILD_WITH_CRASHPAD=OFF',
+            '-DCHATTERINO_UPDATER=OFF',
+            '-DCHATTERINO_NIGHTLY_BUILD=OFF',
+            '-DFORCE_JSON_GENERATION=ON',
+            '-DCHATTERINO_PLUGINS=ON',
+            '-DCHATTERINO_SPELLCHECK=ON'
+          )
+          & cmake @configureArgs
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
-          nmake /S /NOLOGO
+          & nmake /S /NOLOGO
           if ($LASTEXITCODE -ne 0) { throw 'C++ compilation failed.' }
           if (-not (Test-Path bin/chatterino.exe)) { throw 'Compiled chatterino.exe was not found.' }
 
