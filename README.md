@@ -1,13 +1,23 @@
 # Chatterino 2.5.6 – Custom Windows Build
 
-Dieses Repository erstellt eine portable Windows-x64-Version von Chatterino 2.5.6 mit einem gezielten Code-Patch.
+Inoffizieller Windows-x64-Build von Chatterino v2.5.6 mit gezielten Korrekturen für Stabilität und Ressourcenverwaltung.
 
-Der Quellcode wird während des Builds aus dem offiziellen Repository `Chatterino/chatterino2` inklusive Submodulen geladen und mit `chatterino2-2.5.6-audit.patch` angepasst.
+## Entwicklungsstand
 
-## Download der EXE
+- **v1:** Bisheriger Patch `chatterino2-2.5.6-audit.patch` (Rückfalloption).
+- **v2:** Aktiver Patch `chatterino2-2.5.6-audit-v2.patch`. Enthält alle v1-Korrekturen plus Verbesserungen an Bild-/HTTP-Cache, Timeouts und Backoff.
+- Das Build-Skript lädt die passende Chatterino-Version samt Git-Submodulen, überprüft die Patch-Prüfsumme, baut Windows x64 und erstellt ein ZIP mit `chatterino.exe` und benötigten DLLs.
+- Portable-Modus: Die Datei `modes` mit Inhalt `portable` wird beim Paketieren neben `chatterino.exe` angelegt, damit Testeinstellungen lokal bleiben.
+- Ein dedizierter MSVC-Test unter `ci-tests/backoff.cpp` sichert die Wiederverbindungsintervalle gegen Overflow ab.
 
-Unter **Actions → Chatterino 2.5.6 - Custom Windows Portable** einen erfolgreichen Lauf öffnen und das Artifact `Chatterino-2.5.6-Custom-Windows-x64` herunterladen. Nach dem Entpacken befindet sich `chatterino.exe` im Ordner `Chatterino2`.
+## Download
 
-Die bereitgestellte Fassung ist **inoffiziell, nicht digital signiert** und Änderungen sind bis zum erfolgreichen Build und Laufzeittest nicht vollständig validiert.
+Öffne **[GitHub Actions](https://github.com/d9x6b/chatterino-custom/actions/workflows/build-chatterino-windows.yml)**, wähle einen **erfolgreichen** Lauf und lade unten unter **Artifacts** das Paket `Chatterino-2.5.6-Custom-Windows-x64` herunter. Bei fehlgeschlagenen oder noch laufenden Durchläufen gibt es keine fertige EXE.
 
-Siehe `ANLEITUNG.txt` und den Workflow unter `.github/workflows/`.
+## Wichtige Einschränkungen
+
+Ein grüner Build garantiert nicht, dass die App unter allen Windows-Konfigurationen fehlerfrei läuft. Die Anwendung ist nicht digital signiert. Es gibt bisher **keinen belastbaren Benchmark-Nachweis** für eine RAM-/CPU-Verbesserung gegenüber der Originalfassung.
+
+Bitte keine Twitch-OAuth-Tokens, Benutzerdateien oder unbereinigten Logs in öffentliche Issues hochladen.
+
+Siehe [Smoke-Test-Checkliste](SMOKE_TEST.md) und den Bericht `OPTIMIZATION_REPORT.md` innerhalb des v2-Quellcode-Patches.
