@@ -131,10 +131,19 @@ jobs:
           windeployqt bin/chatterino.exe --release --no-compiler-runtime --no-translations --no-opengl-sw --dir Chatterino2/
           if ($LASTEXITCODE -ne 0) { throw 'Qt DLL deployment failed.' }
           Copy-Item bin/chatterino.exe Chatterino2/chatterino.exe -Force
+          # Chatterino's 2.5.6 Modes.cpp reads a plain file named "modes"
+          # next to the executable; this keeps test settings separate from
+          # the regular %APPDATA%/Chatterino2 profile.
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Get-Location).Path 'Chatterino2/modes'),
+            'portable',
+            [System.Text.Encoding]::ASCII
+          )
           Copy-Item ../LICENSE Chatterino2/LICENSE.txt -Force
           & ../.CI/deploy-crt.ps1 Chatterino2
           if ($LASTEXITCODE -ne 0) { throw 'MSVC runtime deployment failed.' }
           if (-not (Test-Path Chatterino2/chatterino.exe)) { throw 'Packaged EXE was not found.' }
+          if ((Get-Content -LiteralPath Chatterino2/modes -Raw).Trim() -ne 'portable') { throw 'Portable mode marker is invalid or missing.' }
           Get-ChildItem Chatterino2 | Select-Object Name, Length
 
       - name: Create downloadable Windows package
