@@ -136,10 +136,9 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
  
 -            // Returns 1 for non-animated formats. Reuse this value when
 -            // checking decoded RAM consumption instead of re-querying it.
--            const int frameCount = reader.imageCount();
--            if (frameCount <= 0)
 +            // Validate frame count and pixel budget before decoding.
-+            const int frameCount = reader.imageCount();
+             const int frameCount = reader.imageCount();
+-            if (frameCount <= 0)
 +            if (!detail::canDecodeImage(size, frameCount))
              {
                  qCDebug(chatterinoImage)
