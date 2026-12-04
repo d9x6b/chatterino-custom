@@ -21,7 +21,7 @@ diff --git a/src/widgets/helper/ChannelView.cpp b/src/widgets/helper/ChannelView
  
      this->signalHolder_.managedConnect(
          getApp()->getWindows()->layoutRequested, [&](Channel *channel) {
-@@ -1718,37 +1719,28 @@
+@@ -1718,37 +1719,31 @@
          return;
      }
  
@@ -56,16 +56,15 @@ diff --git a/src/widgets/helper/ChannelView.cpp b/src/widgets/helper/ChannelView
 -            break;
 -        }
 -    }
-+    // Update visible buffers without traversing the entire chat history.
-+    // Previously this swept [start, messagesSnapshot.size()) every paint.
-+    auto previouslyVisible = std::move(this->messagesOnScreen_);
-+    this->messagesOnScreen_.clear();
++    // Reuse two visible-message sets to avoid allocating at every GIF frame.
++    // Work is proportional to the viewport, not to the total chat history.
++    auto &nextVisible = this->nextVisibleMessages_;
++    nextVisible.clear();
 +
 +    for (size_t i = start; i < messagesSnapshot.size(); ++i)
 +    {
 +        const auto &layout = messagesSnapshot[i];
-+        this->messagesOnScreen_.insert(layout);
-+        previouslyVisible.erase(layout);
++        nextVisible.insert(layout);
 +
 +        if (layout.get() == end)
 +        {
@@ -73,11 +72,15 @@ diff --git a/src/widgets/helper/ChannelView.cpp b/src/widgets/helper/ChannelView
 +        }
 +    }
 +
-+    // Free cached buffers only for layouts that left the viewport.
-+    for (const auto &layout : previouslyVisible)
++    // Only invalidate message buffers that have just left the viewport.
++    for (const auto &layout : this->messagesOnScreen_)
 +    {
-+        layout->deleteBuffer();
++        if (nextVisible.find(layout) == nextVisible.end())
++        {
++            layout->deleteBuffer();
++        }
 +    }
++    this->messagesOnScreen_.swap(nextVisible);
  }
  
  void ChannelView::wheelEvent(QWheelEvent *event)
@@ -205,3 +208,21 @@ diff --git a/tests/src/MessageLayoutContainer.cpp b/tests/src/MessageLayoutConta
  
  INSTANTIATE_TEST_SUITE_P(
      MessageLayoutContainer, MessageLayoutContainerTest,
+diff --git a/src/widgets/helper/ChannelView.hpp b/src/widgets/helper/ChannelView.hpp
+--- a/src/widgets/helper/ChannelView.hpp
++++ b/src/widgets/helper/ChannelView.hpp
+@@ -445,9 +445,11 @@
+     // channelConnections_ will be cleared when the underlying channel of the channelview changes
+     pajlada::Signals::SignalHolder channelConnections_;
+ 
+-    std::unordered_set<std::shared_ptr<MessageLayout>> messagesOnScreen_;
+-
+-    MessageColors messageColors_;
++    // The pair of sets reuses allocations between consecutive repaints.
++    std::unordered_set<std::shared_ptr<MessageLayout>> messagesOnScreen_;
++    std::unordered_set<std::shared_ptr<MessageLayout>> nextVisibleMessages_;
++
++    MessageColors messageColors_;
+     MessagePreferences messagePreferences_;
+ 
+     void scrollUpdateRequested();
