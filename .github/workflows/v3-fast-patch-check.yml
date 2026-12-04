@@ -63,6 +63,7 @@ jobs:
             chatterino2-2.5.6-v3-cache-key.patch
             chatterino2-2.5.6-v3-network-hardening.patch
             chatterino2-2.5.6-v3-channel-locks.patch
+            chatterino2-2.5.6-v3-ratelimit-locks.patch
           )
           for patch in "${patches[@]}"; do
             printf 'Checking %s\n' "$patch"
@@ -70,6 +71,8 @@ jobs:
             git apply "../$patch"
           done
           git diff --check
+          # Until this new patch is pinned, report its digest for the Windows workflow.
+          sha256sum ../chatterino2-2.5.6-v3-ratelimit-locks.patch
           grep -q 'NetworkCacheKey.cpp' tests/CMakeLists.txt
           grep -q 'NetworkLogURL.cpp' tests/CMakeLists.txt
           git diff --stat
