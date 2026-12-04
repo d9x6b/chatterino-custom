@@ -1,7 +1,7 @@
 name: Chatterino 2.5.6 - Custom Windows Portable
 
-# A full Windows EXE is expensive: trigger manually or via targeted PRs.
-# Preserve the known-good v2 build on main while v3 is tested separately.
+# Builds run manually or once for a reviewed development pull request.
+# Documentation-only commits do not trigger expensive Windows builds.
 on:
   workflow_dispatch:
   pull_request:
