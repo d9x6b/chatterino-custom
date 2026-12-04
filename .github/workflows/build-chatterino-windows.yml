@@ -288,7 +288,7 @@ jobs:
       - name: Upload compiled Windows application
         uses: actions/upload-artifact@v4
         with:
-          name: Chatterino-2.5.6-Custom-Windows-x64
-          path: Chatterino-2.5.6-Custom-Windows-x64.zip
+          name: Chatterino-2.5.6-Custom-v5-Windows-x64
+          path: Chatterino-2.5.6-Custom-v5-Windows-x64.zip
           if-no-files-found: error
           retention-days: 7
