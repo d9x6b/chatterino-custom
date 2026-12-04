@@ -1,95 +1,39 @@
 diff --git a/src/providers/twitch/TwitchIrcServer.cpp b/src/providers/twitch/TwitchIrcServer.cpp
 --- a/src/providers/twitch/TwitchIrcServer.cpp
 +++ b/src/providers/twitch/TwitchIrcServer.cpp
-@@ -698,45 +698,46 @@
--bool TwitchIrcServer::prepareToSend(
--    const std::shared_ptr<TwitchChannel> &channel)
--{
+@@ -698,7 +698,7 @@
+ bool TwitchIrcServer::prepareToSend(
+     const std::shared_ptr<TwitchChannel> &channel)
+ {
 -    std::lock_guard<std::mutex> guard(this->lastMessageMutex_);
--
--    auto &lastMessage = channel->hasHighRateLimit() ? this->lastMessageMod_
--                                                    : this->lastMessagePleb_;
--    size_t maxMessageCount = channel->hasHighRateLimit() ? 99 : 19;
--    auto minMessageOffset = (channel->hasHighRateLimit() ? 100ms : 1100ms);
--
--    auto now = std::chrono::steady_clock::now();
--
--    // check if you are sending messages too fast
--    if (!lastMessage.empty() && lastMessage.back() + minMessageOffset > now)
--    {
--        if (this->lastErrorTimeSpeed_ + 30s < now)
--        {
++    std::unique_lock<std::mutex> guard(this->lastMessageMutex_);
+ 
+     auto &lastMessage = channel->hasHighRateLimit() ? this->lastMessageMod_
+                                                     : this->lastMessagePleb_;
+@@ -712,9 +712,10 @@
+     {
+         if (this->lastErrorTimeSpeed_ + 30s < now)
+         {
 -            channel->addSystemMessage("You are sending messages too quickly.");
 -
 -            this->lastErrorTimeSpeed_ = now;
--        }
--        return false;
--    }
--
--    // remove messages older than 30 seconds
--    while (!lastMessage.empty() && lastMessage.front() + 32s < now)
--    {
--        lastMessage.pop();
--    }
--
--    // check if you are sending too many messages
--    if (lastMessage.size() >= maxMessageCount)
--    {
--        if (this->lastErrorTimeAmount_ + 30s < now)
--        {
--            channel->addSystemMessage("You are sending too many messages.");
--
--            this->lastErrorTimeAmount_ = now;
--        }
--        return false;
--    }
--
--    lastMessage.push(now);
--    return true;
--}
-+bool TwitchIrcServer::prepareToSend(
-+    const std::shared_ptr<TwitchChannel> &channel)
-+{
-+    std::unique_lock<std::mutex> guard(this->lastMessageMutex_);
-+
-+    auto &lastMessage = channel->hasHighRateLimit() ? this->lastMessageMod_
-+                                                    : this->lastMessagePleb_;
-+    size_t maxMessageCount = channel->hasHighRateLimit() ? 99 : 19;
-+    auto minMessageOffset = (channel->hasHighRateLimit() ? 100ms : 1100ms);
-+
-+    auto now = std::chrono::steady_clock::now();
-+
-+    // check if you are sending messages too fast
-+    if (!lastMessage.empty() && lastMessage.back() + minMessageOffset > now)
-+    {
-+        if (this->lastErrorTimeSpeed_ + 30s < now)
-+        {
 +            this->lastErrorTimeSpeed_ = now;
 +            // Delivering a message may call back into send handlers.
 +            guard.unlock();
 +            channel->addSystemMessage("You are sending messages too quickly.");
-+        }
-+        return false;
-+    }
-+
-+    // remove messages older than 30 seconds
-+    while (!lastMessage.empty() && lastMessage.front() + 32s < now)
-+    {
-+        lastMessage.pop();
-+    }
-+
-+    // check if you are sending too many messages
-+    if (lastMessage.size() >= maxMessageCount)
-+    {
-+        if (this->lastErrorTimeAmount_ + 30s < now)
-+        {
+         }
+         return false;
+     }
+@@ -730,9 +731,9 @@
+     {
+         if (this->lastErrorTimeAmount_ + 30s < now)
+         {
+-            channel->addSystemMessage("You are sending too many messages.");
+-
+-            this->lastErrorTimeAmount_ = now;
 +            this->lastErrorTimeAmount_ = now;
 +            guard.unlock();
 +            channel->addSystemMessage("You are sending too many messages.");
-+        }
-+        return false;
-+    }
-+
-+    lastMessage.push(now);
-+    return true;
-+}
+         }
+         return false;
+     }
