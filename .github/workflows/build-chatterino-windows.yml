@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - dev/v3-stability
     paths:
       - ".github/workflows/build-chatterino-windows.yml"
 
@@ -67,6 +68,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'V3 cache-key patch failed validation.' }
           git apply ../chatterino2-2.5.6-v3-cache-key.patch
           if ($LASTEXITCODE -ne 0) { throw 'V3 cache-key patch application failed.' }
+
+          $hardeningPatch = (Resolve-Path ../chatterino2-2.5.6-v3-network-hardening.patch).Path
+          $hardeningText = [System.IO.File]::ReadAllText($hardeningPatch)
+          [System.IO.File]::WriteAllText($hardeningPatch, $hardeningText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $hardeningSha = (Get-FileHash $hardeningPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hardeningSha -ne '72dd308f2d68e044b8e4417b1b7e0f8e1f200b02fc8e7e20c933e5737394f4e9') {
+            throw "V3 network-hardening patch integrity check failed: $hardeningSha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-network-hardening.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 network-hardening patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-network-hardening.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 network-hardening patch application failed.' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
 
@@ -171,7 +184,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'C++ compilation failed.' }
           if (-not (Test-Path bin/chatterino.exe)) { throw 'Compiled chatterino.exe was not found.' }
 
-      - name: Run v3 cache-key regression tests
+      - name: Run v3 networking regression tests
         shell: pwsh
         working-directory: chatterino/build
         timeout-minutes: 10
@@ -179,8 +192,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:QT_QPA_PLATFORM = 'offscreen'
           if (-not (Test-Path bin/chatterino-test.exe)) { throw 'chatterino-test.exe missing.' }
-          & ./bin/chatterino-test.exe '--gtest_filter=NetworkCacheKey.*'
-          if ($LASTEXITCODE -ne 0) { throw 'NetworkCacheKey regression tests failed.' }
+          & ./bin/chatterino-test.exe '--gtest_filter=NetworkCacheKey.*:NetworkLogURL.*'
+          if ($LASTEXITCODE -ne 0) { throw 'V3 networking regression tests failed.' }
 
       - name: Report compilation cache statistics
         if: always()
