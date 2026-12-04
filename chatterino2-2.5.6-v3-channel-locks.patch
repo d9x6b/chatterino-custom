@@ -1,0 +1,142 @@
+diff --git a/src/providers/twitch/TwitchIrcServer.cpp b/src/providers/twitch/TwitchIrcServer.cpp
+index 29ca7d7..5acbe7f 100644
+--- a/src/providers/twitch/TwitchIrcServer.cpp
++++ b/src/providers/twitch/TwitchIrcServer.cpp
+@@ -39,6 +39,7 @@
+ #include <cassert>
+ #include <functional>
+ #include <mutex>
++#include <vector>
+ 
+ using namespace std::chrono_literals;
+ 
+@@ -975,7 +976,7 @@ void TwitchIrcServer::forEachSeventvEmoteSet(
+ {
+     this->forEachChannel([emoteSetId, func](const auto &chan) {
+         if (auto *channel = dynamic_cast<TwitchChannel *>(chan.get());
+-            channel->seventvEmoteSetID() == emoteSetId)
++            channel && channel->seventvEmoteSetID() == emoteSetId)
+         {
+             func(*channel);
+         }
+@@ -986,7 +987,7 @@ void TwitchIrcServer::forEachSeventvUser(
+ {
+     this->forEachChannel([userId, func](const auto &chan) {
+         if (auto *channel = dynamic_cast<TwitchChannel *>(chan.get());
+-            channel->seventvUserID() == userId)
++            channel && channel->seventvUserID() == userId)
+         {
+             func(*channel);
+         }
+@@ -1001,23 +1002,20 @@ void TwitchIrcServer::dropSeventvChannel(const QString &userID,
+         return;
+     }
+ 
+-    std::lock_guard<std::mutex> lock(this->channelMutex);
+-
+-    // ignore empty values
+-    bool skipUser = userID.isEmpty();
+-    bool skipSet = emoteSetID.isEmpty();
+-
+-    bool foundUser = skipUser;
+-    bool foundSet = skipSet;
+-    for (std::weak_ptr<Channel> &weak : this->channels)
+-    {
+-        ChannelPtr chan = weak.lock();
+-        if (!chan)
++    // Take the channel snapshot under the lock, then inspect it without
++    // holding channelMutex. Unsubscribing can invoke external callbacks.
++    bool foundUser = userID.isEmpty();
++    bool foundSet = emoteSetID.isEmpty();
++    this->forEachChannel([&](const ChannelPtr &chan) {
++        if (foundSet && foundUser)
+         {
+-            continue;
++            return;
+         }
+-
+         auto *channel = dynamic_cast<TwitchChannel *>(chan.get());
++        if (!channel)
++        {
++            return;
++        }
+         if (!foundSet && channel->seventvEmoteSetID() == emoteSetID)
+         {
+             foundSet = true;
+@@ -1026,12 +1024,7 @@ void TwitchIrcServer::dropSeventvChannel(const QString &userID,
+         {
+             foundUser = true;
+         }
+-
+-        if (foundSet && foundUser)
+-        {
+-            break;
+-        }
+-    }
++    });
+ 
+     if (!foundUser)
+     {
+@@ -1073,35 +1066,33 @@ void TwitchIrcServer::addFakeMessage(const QString &data)
+ 
+ void TwitchIrcServer::addGlobalSystemMessage(const QString &messageText)
+ {
+-    std::lock_guard<std::mutex> lock(this->channelMutex);
+-
+     MessageBuilder b(systemMessage, messageText);
+     auto message = b.release();
+ 
+-    for (std::weak_ptr<Channel> &weak : this->channels.values())
+-    {
+-        std::shared_ptr<Channel> chan = weak.lock();
+-        if (!chan)
+-        {
+-            continue;
+-        }
+-
++    // Message insertion may invoke listeners which access the channel list.
++    this->forEachChannel([&](const ChannelPtr &chan) {
+         chan->addMessage(message, MessageContext::Original);
+-    }
++    });
+ }
+ 
+ void TwitchIrcServer::forEachChannel(std::function<void(ChannelPtr)> func)
+ {
+-    std::lock_guard<std::mutex> lock(this->channelMutex);
+-
+-    for (std::weak_ptr<Channel> &weak : this->channels.values())
++    std::vector<ChannelPtr> snapshot;
+     {
+-        ChannelPtr chan = weak.lock();
+-        if (!chan)
++        std::lock_guard<std::mutex> lock(this->channelMutex);
++        snapshot.reserve(this->channels.size());
++        for (const auto &weak : this->channels)
+         {
+-            continue;
++            if (auto chan = weak.lock())
++            {
++                snapshot.emplace_back(std::move(chan));
++            }
+         }
++    }
+ 
++    // Never call arbitrary application code while holding channelMutex.
++    for (const auto &chan : snapshot)
++    {
+         func(chan);
+     }
+ }
+@@ -1167,7 +1158,10 @@ ChannelPtr TwitchIrcServer::getOrAddChannel(const QString &dirtyChannelName)
+ 
+             qCDebug(chatterinoIrc) << "[TwitchIrcServer::addChannel]"
+                                    << channelName << "was destroyed";
+-            this->channels.remove(channelName);
++            {
++                std::lock_guard<std::mutex> lock(this->channelMutex);
++                this->channels.remove(channelName);
++            }
+ 
+             if (this->readConnection_)
+             {

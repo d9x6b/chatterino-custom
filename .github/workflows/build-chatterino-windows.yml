@@ -51,6 +51,57 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Patch does not match v2.5.6.' }
           git apply ../chatterino2-2.5.6-audit-v2.patch
           if ($LASTEXITCODE -ne 0) { throw 'Applying the audit patch failed.' }
+
+          # V3 staged changes. This branch is not the released main build.
+          $v3Patch = (Resolve-Path ../chatterino2-2.5.6-v3-cache-key.patch).Path
+          $v3Text = [System.IO.File]::ReadAllText($v3Patch)
+          [System.IO.File]::WriteAllText($v3Patch, $v3Text.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $v3Sha = (Get-FileHash $v3Patch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($v3Sha -ne '7c0891955c41c2614150220f9f4880ffc6bd99fcce8359c03aac0cda6219bc7b') {
+            throw "V3 cache key patch integrity check failed: $v3Sha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-cache-key.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 cache-key patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-cache-key.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 cache-key patch application failed.' }
+
+          $hardeningPatch = (Resolve-Path ../chatterino2-2.5.6-v3-network-hardening.patch).Path
+          $hardeningText = [System.IO.File]::ReadAllText($hardeningPatch)
+          [System.IO.File]::WriteAllText($hardeningPatch, $hardeningText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $hardeningSha = (Get-FileHash $hardeningPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hardeningSha -ne '72dd308f2d68e044b8e4417b1b7e0f8e1f200b02fc8e7e20c933e5737394f4e9') {
+            throw "V3 network-hardening patch integrity check failed: $hardeningSha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-network-hardening.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 network-hardening patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-network-hardening.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 network-hardening patch application failed.' }
+
+          # Additional staged lock-safety fixes; not part of the pinned #3 run.
+          $locksPatch = (Resolve-Path ../chatterino2-2.5.6-v3-channel-locks.patch).Path
+          $locksText = [System.IO.File]::ReadAllText($locksPatch)
+          [System.IO.File]::WriteAllText($locksPatch, $locksText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $locksSha = (Get-FileHash $locksPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($locksSha -ne 'af6c5d2b2196ada72f40e5593cfba6b65d41180da74f5b675b57103c7617a5f0') {
+            throw "V3 channel-lock patch integrity check failed: $locksSha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-channel-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 channel-lock patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-channel-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 channel-lock patch application failed.' }
+
+          # Ratelimit warning delivery must not hold lastMessageMutex_.
+          $ratelimitPatch = (Resolve-Path ../chatterino2-2.5.6-v3-ratelimit-locks.patch).Path
+          $ratelimitText = [System.IO.File]::ReadAllText($ratelimitPatch)
+          [System.IO.File]::WriteAllText($ratelimitPatch, $ratelimitText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $ratelimitSha = (Get-FileHash $ratelimitPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($ratelimitSha -ne 'b38d18cc2e023110c8ad91e75d0b4cdcf009703174910989e22859109e748644') {
+            throw "V3 ratelimit-lock patch integrity check failed: $ratelimitSha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-ratelimit-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 ratelimit-lock patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-ratelimit-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 ratelimit-lock patch application failed.' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
 
@@ -137,6 +188,7 @@ jobs:
             '-B', '.',
             '-G', 'NMake Makefiles',
             '-DCMAKE_BUILD_TYPE=Release',
+            '-DBUILD_TESTS=ON',
             '-DCMAKE_C_COMPILER_LAUNCHER=sccache',
             '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache',
             "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain",
@@ -153,6 +205,17 @@ jobs:
           & nmake /S /NOLOGO
           if ($LASTEXITCODE -ne 0) { throw 'C++ compilation failed.' }
           if (-not (Test-Path bin/chatterino.exe)) { throw 'Compiled chatterino.exe was not found.' }
+
+      - name: Run v3 networking regression tests
+        shell: pwsh
+        working-directory: chatterino/build
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          if (-not (Test-Path bin/chatterino-test.exe)) { throw 'chatterino-test.exe missing.' }
+          & ./bin/chatterino-test.exe '--gtest_filter=NetworkCacheKey.*:NetworkLogURL.*'
+          if ($LASTEXITCODE -ne 0) { throw 'V3 networking regression tests failed.' }
 
       - name: Report compilation cache statistics
         if: always()

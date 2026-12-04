@@ -1,0 +1,78 @@
+name: Chatterino v3 - Fast patch validation
+
+# Cheap, dependency-free preflight for staged source patches.
+# A green result here is NOT a successful C++ compilation or a release.
+on:
+  push:
+    branches:
+      - dev/v3-stability
+    paths:
+      - ".github/workflows/v3-fast-patch-check.yml"
+      - "*.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-fast-patch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Apply v2 and v3 source patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout staged patch inputs
+        uses: actions/checkout@v4
+
+      - name: Validate patch SHA256 and Windows workflow consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=(
+            '446c60646f668dfe1463f1a08cd47abbdfa8fabfea1dbe3c2f2ec7788b02f2a1  chatterino2-2.5.6-audit-v2.patch'
+            '7c0891955c41c2614150220f9f4880ffc6bd99fcce8359c03aac0cda6219bc7b  chatterino2-2.5.6-v3-cache-key.patch'
+            '72dd308f2d68e044b8e4417b1b7e0f8e1f200b02fc8e7e20c933e5737394f4e9  chatterino2-2.5.6-v3-network-hardening.patch'
+            'af6c5d2b2196ada72f40e5593cfba6b65d41180da74f5b675b57103c7617a5f0  chatterino2-2.5.6-v3-channel-locks.patch'
+            'b38d18cc2e023110c8ad91e75d0b4cdcf009703174910989e22859109e748644  chatterino2-2.5.6-v3-ratelimit-locks.patch'
+          )
+          for item in "${expected[@]}"; do
+            printf '%s\n' "$item" | sha256sum --check
+            checksum="${item%% *}"
+            if ! grep -Fq "$checksum" .github/workflows/build-chatterino-windows.yml; then
+              echo "::error::Windows workflow has a missing or stale patch checksum: $item"
+              exit 1
+            fi
+          done
+
+      - name: Shallow clone official Chatterino v2.5.6
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch v2.5.6 \
+            https://github.com/Chatterino/chatterino2.git chatterino
+
+      - name: Validate and apply all patches in order
+        shell: bash
+        working-directory: chatterino
+        run: |
+          set -euo pipefail
+          patches=(
+            chatterino2-2.5.6-audit-v2.patch
+            chatterino2-2.5.6-v3-cache-key.patch
+            chatterino2-2.5.6-v3-network-hardening.patch
+            chatterino2-2.5.6-v3-channel-locks.patch
+            chatterino2-2.5.6-v3-ratelimit-locks.patch
+          )
+          for patch in "${patches[@]}"; do
+            printf 'Checking %s\n' "$patch"
+            git apply --check "../$patch"
+            git apply "../$patch"
+          done
+          git diff --check
+          grep -q 'NetworkCacheKey.cpp' tests/CMakeLists.txt
+          grep -q 'NetworkLogURL.cpp' tests/CMakeLists.txt
+          git diff --stat
+          echo "All staged patches apply cleanly. C++ was not compiled."

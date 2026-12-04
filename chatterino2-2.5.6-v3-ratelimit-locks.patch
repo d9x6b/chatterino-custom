@@ -1,0 +1,39 @@
+diff --git a/src/providers/twitch/TwitchIrcServer.cpp b/src/providers/twitch/TwitchIrcServer.cpp
+--- a/src/providers/twitch/TwitchIrcServer.cpp
++++ b/src/providers/twitch/TwitchIrcServer.cpp
+@@ -698,7 +698,7 @@
+ bool TwitchIrcServer::prepareToSend(
+     const std::shared_ptr<TwitchChannel> &channel)
+ {
+-    std::lock_guard<std::mutex> guard(this->lastMessageMutex_);
++    std::unique_lock<std::mutex> guard(this->lastMessageMutex_);
+ 
+     auto &lastMessage = channel->hasHighRateLimit() ? this->lastMessageMod_
+                                                     : this->lastMessagePleb_;
+@@ -712,9 +712,10 @@
+     {
+         if (this->lastErrorTimeSpeed_ + 30s < now)
+         {
+-            channel->addSystemMessage("You are sending messages too quickly.");
+-
+-            this->lastErrorTimeSpeed_ = now;
++            this->lastErrorTimeSpeed_ = now;
++            // Delivering a message may call back into send handlers.
++            guard.unlock();
++            channel->addSystemMessage("You are sending messages too quickly.");
+         }
+         return false;
+     }
+@@ -730,9 +731,9 @@
+     {
+         if (this->lastErrorTimeAmount_ + 30s < now)
+         {
+-            channel->addSystemMessage("You are sending too many messages.");
+-
+-            this->lastErrorTimeAmount_ = now;
++            this->lastErrorTimeAmount_ = now;
++            guard.unlock();
++            channel->addSystemMessage("You are sending too many messages.");
+         }
+         return false;
+     }

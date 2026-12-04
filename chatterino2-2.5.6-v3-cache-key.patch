@@ -1,0 +1,159 @@
+diff --git a/src/common/network/NetworkPrivate.cpp b/src/common/network/NetworkPrivate.cpp
+--- a/src/common/network/NetworkPrivate.cpp
++++ b/src/common/network/NetworkPrivate.cpp
+@@ -21,6 +21,8 @@
+ #include <QFile>
+ #include <QNetworkReply>
+-#include <QtConcurrent>
++#include <QtConcurrent>
++
++#include <algorithm>
+ 
+ #ifdef NDEBUG
+ constexpr qsizetype SLOW_HTTP_THRESHOLD = 30;
+@@ -113,27 +115,41 @@
+     DebugCount::decrease(DebugObject::NetworkData);
+ }
+ 
+-QString NetworkData::getHash()
+-{
+-    if (this->hash_.isEmpty())
+-    {
+-        QByteArray bytes;
+-
+-        bytes.append(this->request.url().toString().toUtf8());
+-
+-        for (const auto &header : this->request.rawHeaderList())
+-        {
+-            bytes.append(header);
+-        }
+-
+-        QByteArray hashBytes(
+-            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
+-
+-        this->hash_ = hashBytes.toHex();
+-    }
+-
+-    return this->hash_;
+-}
++QString NetworkData::getHash()
++{
++    if (this->hash_.isEmpty())
++    {
++        QCryptographicHash hash(QCryptographicHash::Sha256);
++
++        // A length-prefix prevents ambiguities such as ("ab", "c") and
++        // ("a", "bc") generating the same cache key.
++        const auto addField = [&hash](const QByteArray &field) {
++            hash.addData(QByteArray::number(field.size()));
++            hash.addData(QByteArrayLiteral(":"));
++            hash.addData(field);
++        };
++
++        // Bump the format to avoid reading entries from the older scheme.
++        addField(QByteArrayLiteral("chatterino-network-cache-v2"));
++        addField(QByteArray::number(static_cast<int>(this->requestType)));
++        addField(this->request.url().toString(QUrl::FullyEncoded).toUtf8());
++
++        // Header *values* matter (e.g. Authorization or Accept-Language).
++        // Sort names to ensure equivalent requests have the same key.
++        auto headers = this->request.rawHeaderList();
++        std::sort(headers.begin(), headers.end());
++        for (const auto &name : headers)
++        {
++            addField(name.toLower());
++            addField(this->request.rawHeader(name));
++        }
++
++        addField(this->payload);
++        this->hash_ = QString::fromLatin1(hash.result().toHex());
++    }
++
++    return this->hash_;
++}
+ 
+ void NetworkData::emitSuccess(NetworkResult &&result)
+ {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -10,7 +10,8 @@
+     ${CMAKE_CURRENT_LIST_DIR}/src/ChannelChatters.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/AccessGuard.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkCommon.cpp
+-    ${CMAKE_CURRENT_LIST_DIR}/src/NetworkRequest.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/NetworkRequest.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/NetworkCacheKey.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkResult.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/ChatterSet.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/HighlightPhrase.cpp
+diff --git a/tests/src/NetworkCacheKey.cpp b/tests/src/NetworkCacheKey.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/src/NetworkCacheKey.cpp
+@@ -0,0 +1,65 @@
++// Regression coverage for HTTP cache-key separation.
++// Different authentication contexts must not re-use each other's cached bytes.
++#include "common/network/NetworkPrivate.hpp"
++#include "Test.hpp"
++
++#include <QNetworkRequest>
++#include <QUrl>
++
++using namespace chatterino;
++
++namespace {
++
++QNetworkRequest request()
++{
++    return QNetworkRequest(QUrl(QStringLiteral("https://example.test/api")));
++}
++
++}  // namespace
++
++TEST(NetworkCacheKey, HeaderValuesAffectKey)
++{
++    NetworkData first;
++    first.request = request();
++    first.request.setRawHeader("Authorization", "Bearer first");
++
++    NetworkData second;
++    second.request = request();
++    second.request.setRawHeader("Authorization", "Bearer second");
++
++    EXPECT_NE(first.getHash(), second.getHash());
++}
++
++TEST(NetworkCacheKey, HeaderOrderDoesNotAffectKey)
++{
++    NetworkData first;
++    first.request = request();
++    first.request.setRawHeader("Accept-Language", "en");
++    first.request.setRawHeader("X-Client", "test");
++
++    NetworkData second;
++    second.request = request();
++    second.request.setRawHeader("X-Client", "test");
++    second.request.setRawHeader("Accept-Language", "en");
++
++    EXPECT_EQ(first.getHash(), second.getHash());
++}
++
++TEST(NetworkCacheKey, RequestMethodAndPayloadAffectKey)
++{
++    NetworkData get;
++    get.request = request();
++
++    NetworkData postA;
++    postA.request = request();
++    postA.requestType = NetworkRequestType::Post;
++    postA.payload = "a";
++
++    NetworkData postB;
++    postB.request = request();
++    postB.requestType = NetworkRequestType::Post;
++    postB.payload = "b";
++
++    EXPECT_NE(get.getHash(), postA.getHash());
++    EXPECT_NE(postA.getHash(), postB.getHash());
++}
