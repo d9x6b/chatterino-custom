@@ -1,0 +1,261 @@
+diff --git a/src/common/Credentials.cpp b/src/common/Credentials.cpp
+--- a/src/common/Credentials.cpp
++++ b/src/common/Credentials.cpp
+@@ -184,6 +184,25 @@
+ 
+ namespace chatterino {
+ 
++namespace detail {
++
++bool eraseInsecureCredential(QJsonDocument &store, const QString &name)
++{
++    // QJsonDocument::object() gives a copy. Editing an iterator into a
++    // temporary never modifies the credentials persisted to disk.
++    auto object = store.object();
++    if (!object.contains(name))
++    {
++        return false;
++    }
++
++    object.remove(name);
++    store.setObject(object);
++    return true;
++}
++
++}  // namespace detail
++
+ Credentials &Credentials::instance()
+ {
+     static Credentials creds;
+@@ -265,13 +284,10 @@
+     {
+         auto &instance = insecureInstance();
+ 
+-        if (auto it = instance.object().find(name);
+-            it != instance.object().end())
++        if (detail::eraseInsecureCredential(instance, name))
+         {
+-            instance.object().erase(it);
++            queueInsecureSave();
+         }
+-
+-        queueInsecureSave();
+     }
+ }
+ 
+diff --git a/src/common/Credentials.hpp b/src/common/Credentials.hpp
+--- a/src/common/Credentials.hpp
++++ b/src/common/Credentials.hpp
+@@ -9,7 +9,13 @@
+ 
+ #include <functional>
+ 
++class QJsonDocument;
++
+ namespace chatterino {
++
++namespace detail {
++bool eraseInsecureCredential(QJsonDocument &store, const QString &name);
++}  // namespace detail
+ 
+ class Credentials
+ {
+diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
+--- a/src/messages/Image.cpp
++++ b/src/messages/Image.cpp
+@@ -34,6 +34,23 @@
+ 
+ namespace chatterino::detail {
+ 
++bool canDecodeImage(const QSize &size, int frameCount)
++{
++    // Limit pathological tiny images with millions of animation frames.
++    constexpr int MAX_DECODED_FRAMES = 4096;
++    if (size.width() <= 0 || size.height() <= 0 || frameCount <= 0 ||
++        frameCount > MAX_DECODED_FRAMES)
++    {
++        return false;
++    }
++
++    constexpr auto maxPixels =
++        static_cast<quint64>(Image::maxBytesRam) / 4;
++    const auto pixels = static_cast<quint64>(size.width()) *
++                        static_cast<quint64>(size.height());
++    return pixels <= maxPixels / static_cast<quint64>(frameCount);
++}
++
+ Frames::Frames()
+ {
+     DebugCount::increase(DebugObject::Image);
+@@ -200,12 +217,21 @@
+ QList<Frame> readFrames(QImageReader &reader, const Url &url)
+ {
+     QList<Frame> frames;
+-    frames.reserve(reader.imageCount());
+-
+-    for (int index = 0; index < reader.imageCount(); ++index)
++    const int frameCount = reader.imageCount();
++    if (frameCount <= 0 || frameCount > 4096)
++    {
++        return frames;
++    }
++    frames.reserve(frameCount);
++
++    for (int index = 0; index < frameCount; ++index)
+     {
+         auto pixmap = QPixmap::fromImageReader(&reader);
+-        if (!pixmap.isNull())
++        if (pixmap.isNull())
++        {
++            // Avoid repeatedly retrying corrupted frames.
++            break;
++        }
+         {
+             // It seems that browsers have special logic for fast animations.
+             // This implements Chrome and Firefox's behavior which uses
+@@ -227,8 +253,9 @@
+ 
+     if (frames.empty())
+     {
+-        qCDebug(chatterinoImage) << "Error while reading image" << url.string
+-                                 << ": '" << reader.errorString() << "'";
++        // Source URLs may contain credentials in query parameters.
++        qCDebug(chatterinoImage) << "Error while reading image:"
++                                 << reader.errorString();
+     }
+ 
+     return frames;
+@@ -528,7 +555,7 @@
+             if (!reader.canRead())
+             {
+                 qCDebug(chatterinoImage)
+-                    << "Error: image cant be read " << shared->url().string;
++                    << "Error: image cannot be decoded";
+                 shared->empty_ = true;
+                 return;
+             }
+@@ -540,23 +567,11 @@
+                 return;
+             }
+ 
+-            // returns 1 for non-animated formats
+-            if (reader.imageCount() <= 0)
++            // Validate frame count and pixel budget before decoding.
++            if (!detail::canDecodeImage(size, reader.imageCount()))
+             {
+                 qCDebug(chatterinoImage)
+-                    << "Error: image has less than 1 frame "
+-                    << shared->url().string << ": " << reader.errorString();
+-                shared->empty_ = true;
+-                return;
+-            }
+-
+-            // use "double" to prevent int overflows
+-            if (double(size.width()) * double(size.height()) *
+-                    double(reader.imageCount()) * 4.0 >
+-                double(Image::maxBytesRam))
+-            {
+-                qCDebug(chatterinoImage) << "image too large in RAM";
+-
++                    << "Image dimensions or frame count exceed safety limits";
+                 shared->empty_ = true;
+                 return;
+             }
+diff --git a/src/messages/Image.hpp b/src/messages/Image.hpp
+--- a/src/messages/Image.hpp
++++ b/src/messages/Image.hpp
+@@ -63,6 +63,9 @@
+     int durationOffset_{0};
+     pajlada::Signals::Connection gifTimerConnection_;
+ };
++
++// Validate untrusted image metadata before allocating decoded frames.
++bool canDecodeImage(const QSize &size, int frameCount);
+ 
+ QList<Frame> readFrames(QImageReader &reader, const Url &url);
+ void assignFrames(std::weak_ptr<Image> weak, QList<Frame> parsed);
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -47,6 +47,8 @@
+     \${CMAKE_CURRENT_LIST_DIR}/src/Commands.cpp
+     \${CMAKE_CURRENT_LIST_DIR}/src/FlagsEnum.cpp
+     \${CMAKE_CURRENT_LIST_DIR}/src/MessageLayoutContainer.cpp
++    \${CMAKE_CURRENT_LIST_DIR}/src/PortableCredentials.cpp
++    \${CMAKE_CURRENT_LIST_DIR}/src/ImageDecodeLimits.cpp
+     \${CMAKE_CURRENT_LIST_DIR}/src/CancellationToken.cpp
+     \${CMAKE_CURRENT_LIST_DIR}/src/Plugins.cpp
+     \${CMAKE_CURRENT_LIST_DIR}/src/TwitchIrc.cpp
+diff --git a/tests/src/PortableCredentials.cpp b/tests/src/PortableCredentials.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/src/PortableCredentials.cpp
+@@ -0,0 +1,38 @@
++// Regression: portable credentials must actually be removed from JSON.
++#include "common/Credentials.hpp"
++#include "Test.hpp"
++
++#include <QJsonDocument>
++#include <QJsonObject>
++
++using namespace chatterino;
++
++TEST(PortableCredentials, ErasingOneTokenPersistsAcrossSerialization)
++{
++    const QString deleted = QStringLiteral("chatterino:twitch:oauth");
++    const QString retained = QStringLiteral("chatterino:other:secret");
++    QJsonObject values;
++    values.insert(deleted, QStringLiteral("test-value"));
++    values.insert(retained, QStringLiteral("retained-value"));
++    QJsonDocument store(values);
++
++    EXPECT_TRUE(detail::eraseInsecureCredential(store, deleted));
++    EXPECT_FALSE(store.object().contains(deleted));
++    EXPECT_EQ(store.object().value(retained).toString(),
++              QStringLiteral("retained-value"));
++
++    const auto reread = QJsonDocument::fromJson(store.toJson()).object();
++    EXPECT_FALSE(reread.contains(deleted));
++    EXPECT_TRUE(reread.contains(retained));
++}
++
++TEST(PortableCredentials, ErasingMissingTokenDoesNotChangeDocument)
++{
++    const auto initial =
++        QJsonDocument(QJsonObject{{QStringLiteral("keep"),
++                                   QStringLiteral("value")}});
++    auto store = initial;
++    EXPECT_FALSE(detail::eraseInsecureCredential(
++        store, QStringLiteral("not-present")));
++    EXPECT_EQ(store, initial);
++}
+diff --git a/tests/src/ImageDecodeLimits.cpp b/tests/src/ImageDecodeLimits.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/src/ImageDecodeLimits.cpp
+@@ -0,0 +1,25 @@
++// Image metadata limits must handle untrusted dimensions without overflow.
++#include "messages/Image.hpp"
++#include "Test.hpp"
++
++#include <QSize>
++#include <limits>
++
++using namespace chatterino;
++
++TEST(ImageDecodeLimits, TypicalStaticAndAnimatedImages)
++{
++    EXPECT_TRUE(detail::canDecodeImage(QSize(128, 128), 1));
++    EXPECT_TRUE(detail::canDecodeImage(QSize(32, 32), 120));
++}
++
++TEST(ImageDecodeLimits, RejectsInvalidAndPathologicalMetadata)
++{
++    EXPECT_FALSE(detail::canDecodeImage(QSize(), 1));
++    EXPECT_FALSE(detail::canDecodeImage(QSize(32, 32), 0));
++    EXPECT_FALSE(detail::canDecodeImage(QSize(1, 1), -1));
++    EXPECT_FALSE(detail::canDecodeImage(QSize(1, 1), 4097));
++    EXPECT_FALSE(detail::canDecodeImage(QSize(4096, 4096), 1));
++    EXPECT_FALSE(detail::canDecodeImage(
++        QSize(std::numeric_limits<int>::max(), std::numeric_limits<int>::max()), 1));
++}
