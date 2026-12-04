@@ -89,6 +89,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'V3 channel-lock patch failed validation.' }
           git apply ../chatterino2-2.5.6-v3-channel-locks.patch
           if ($LASTEXITCODE -ne 0) { throw 'V3 channel-lock patch application failed.' }
+
+          # Ratelimit warning delivery must not hold lastMessageMutex_.
+          $ratelimitPatch = (Resolve-Path ../chatterino2-2.5.6-v3-ratelimit-locks.patch).Path
+          $ratelimitText = [System.IO.File]::ReadAllText($ratelimitPatch)
+          [System.IO.File]::WriteAllText($ratelimitPatch, $ratelimitText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $ratelimitSha = (Get-FileHash $ratelimitPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($ratelimitSha -ne 'b38d18cc2e023110c8ad91e75d0b4cdcf009703174910989e22859109e748644') {
+            throw "V3 ratelimit-lock patch integrity check failed: $ratelimitSha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-ratelimit-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 ratelimit-lock patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-ratelimit-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 ratelimit-lock patch application failed.' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
 
