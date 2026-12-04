@@ -1,0 +1,175 @@
+diff --git a/src/widgets/helper/ChannelView.cpp b/src/widgets/helper/ChannelView.cpp
+--- a/src/widgets/helper/ChannelView.cpp
++++ b/src/widgets/helper/ChannelView.cpp
+@@ -425,12 +425,13 @@
+         this->signalHolder_);
+ 
+     this->signalHolder_.managedConnect(
+-        getApp()->getWindows()->gifRepaintRequested, [&] {
+-            if (!this->animationArea_.isEmpty())
+-            {
+-                this->queueUpdate(this->animationArea_);
+-            }
+-        });
++        getApp()->getWindows()->gifRepaintRequested, [&] {
++            // Hidden tabs do not need a repaint every GIF frame.
++            if (this->isVisible() && !this->animationArea_.isEmpty())
++            {
++                this->queueUpdate(this->animationArea_);
++            }
++        });
+ 
+     this->signalHolder_.managedConnect(
+         getApp()->getWindows()->layoutRequested, [&](Channel *channel) {
+@@ -1718,37 +1719,28 @@
+         return;
+     }
+ 
+-    // remove messages that are on screen
+-    // the messages that are left at the end get their buffers reset
+-    for (size_t i = start; i < messagesSnapshot.size(); ++i)
+-    {
+-        auto it = this->messagesOnScreen_.find(messagesSnapshot[i]);
+-        if (it != this->messagesOnScreen_.end())
+-        {
+-            this->messagesOnScreen_.erase(it);
+-        }
+-    }
+-
+-    // delete the message buffers that aren't on screen
+-    for (const std::shared_ptr<MessageLayout> &item : this->messagesOnScreen_)
+-    {
+-        item->deleteBuffer();
+-    }
+-
+-    this->messagesOnScreen_.clear();
+-
+-    // add all messages on screen to the map
+-    for (size_t i = start; i < messagesSnapshot.size(); ++i)
+-    {
+-        const std::shared_ptr<MessageLayout> &layout = messagesSnapshot[i];
+-
+-        this->messagesOnScreen_.insert(layout);
+-
+-        if (layout.get() == end)
+-        {
+-            break;
+-        }
+-    }
++    // Update visible buffers without traversing the entire chat history.
++    // Previously this swept [start, messagesSnapshot.size()) every paint.
++    auto previouslyVisible = std::move(this->messagesOnScreen_);
++    this->messagesOnScreen_.clear();
++
++    for (size_t i = start; i < messagesSnapshot.size(); ++i)
++    {
++        const auto &layout = messagesSnapshot[i];
++        this->messagesOnScreen_.insert(layout);
++        previouslyVisible.erase(layout);
++
++        if (layout.get() == end)
++        {
++            break;
++        }
++    }
++
++    // Free cached buffers only for layouts that left the viewport.
++    for (const auto &layout : previouslyVisible)
++    {
++        layout->deleteBuffer();
++    }
+ }
+ 
+ void ChannelView::wheelEvent(QWheelEvent *event)
+diff --git a/src/messages/layouts/MessageLayoutContainer.cpp b/src/messages/layouts/MessageLayoutContainer.cpp
+--- a/src/messages/layouts/MessageLayoutContainer.cpp
++++ b/src/messages/layouts/MessageLayoutContainer.cpp
+@@ -41,8 +41,10 @@
+ void MessageLayoutContainer::beginLayout(qreal width, float scale,
+                                          float imageScale, MessageFlags flags)
+ {
+-    this->elements_.clear();
+-    this->lines_.clear();
++    // Clear non-owning pointers before destroying layout elements.
++    this->animatedElements_.clear();
++    this->elements_.clear();
++    this->lines_.clear();
+ 
+     this->line_ = 0;
+     this->currentX_ = 0;
+@@ -120,15 +122,28 @@
+ 
+     if (this->anyReorderingDone_)
+     {
+-        std::ranges::sort(this->elements_, [](const auto &a, const auto &b) {
+-            if (a->getLine() == b->getLine())
+-            {
+-                return a->getRect().x() < b->getRect().x();
+-            }
+-            return a->getLine() < b->getLine();
+-        });
+-    }
+-}
++        std::ranges::sort(this->elements_, [](const auto &a, const auto &b) {
++            if (a->getLine() == b->getLine())
++            {
++                return a->getRect().x() < b->getRect().x();
++            }
++            return a->getLine() < b->getLine();
++        });
++    }
++
++    // Only image-based layout elements can paint animated content.
++    // Retain candidates while loading: a static-looking placeholder can
++    // later become an animated image without rebuilding the layout.
++    this->animatedElements_.reserve(this->elements_.size());
++    for (const auto &element : this->elements_)
++    {
++        if (dynamic_cast<ImageLayoutElement *>(element.get()) != nullptr ||
++            dynamic_cast<LayeredImageLayoutElement *>(element.get()) != nullptr)
++        {
++            this->animatedElements_.push_back(element.get());
++        }
++    }
++}
+ 
+ void MessageLayoutContainer::addElement(MessageLayoutElement *element)
+ {
+@@ -268,12 +283,12 @@
+ bool MessageLayoutContainer::paintAnimatedElements(QPainter &painter,
+                                                    qreal yOffset) const
+ {
+-    bool anyAnimatedElement = false;
+-    for (const auto &element : this->elements_)
+-    {
+-        anyAnimatedElement |= element->paintAnimated(painter, yOffset);
+-    }
+-    return anyAnimatedElement;
++    bool anyAnimatedElement = false;
++    for (const auto *element : this->animatedElements_)
++    {
++        anyAnimatedElement |= element->paintAnimated(painter, yOffset);
++    }
++    return anyAnimatedElement;
+ }
+ 
+ void MessageLayoutContainer::paintSelection(QPainter &painter,
+diff --git a/src/messages/layouts/MessageLayoutContainer.hpp b/src/messages/layouts/MessageLayoutContainer.hpp
+--- a/src/messages/layouts/MessageLayoutContainer.hpp
++++ b/src/messages/layouts/MessageLayoutContainer.hpp
+@@ -375,9 +375,12 @@
+     /// either LTR or RTL (afterwards this remains constant).
+     TextDirection textDirection_ = TextDirection::Neutral;
+ 
+-    std::vector<std::unique_ptr<MessageLayoutElement>> elements_;
+-
+-    /**
++    std::vector<std::unique_ptr<MessageLayoutElement>> elements_;
++    // Non-owning pointers into elements_, rebuilt after each layout.
++    // Avoid visiting text elements on every animated-emote repaint.
++    std::vector<MessageLayoutElement *> animatedElements_;
++
++    /**
+      * A list of lines covering this message
+      * A message that spans 3 lines in a view will have 3 elements in lines_
+      * These lines hold no relation to the elements that are in this
