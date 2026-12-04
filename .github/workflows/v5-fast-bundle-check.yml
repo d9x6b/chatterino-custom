@@ -1,0 +1,67 @@
+name: Chatterino v5 - Fast cumulative patch validation
+
+on:
+  push:
+    branches:
+      - dev/v5-hardening
+    paths:
+      - "*.patch"
+      - ".github/workflows/v5-fast-bundle-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v5-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Apply v2 + v3 + v4 + v5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate all patch checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<'HASHES' | sha256sum --check
+          446c60646f668dfe1463f1a08cd47abbdfa8fabfea1dbe3c2f2ec7788b02f2a1  chatterino2-2.5.6-audit-v2.patch
+          7c0891955c41c2614150220f9f4880ffc6bd99fcce8359c03aac0cda6219bc7b  chatterino2-2.5.6-v3-cache-key.patch
+          72dd308f2d68e044b8e4417b1b7e0f8e1f200b02fc8e7e20c933e5737394f4e9  chatterino2-2.5.6-v3-network-hardening.patch
+          af6c5d2b2196ada72f40e5593cfba6b65d41180da74f5b675b57103c7617a5f0  chatterino2-2.5.6-v3-channel-locks.patch
+          b38d18cc2e023110c8ad91e75d0b4cdcf009703174910989e22859109e748644  chatterino2-2.5.6-v3-ratelimit-locks.patch
+          f0f78dc5a506fb9ca33837af85322b5e2671911c0dac5128ed4ffb5f8d18ebf1  chatterino2-2.5.6-v4-rendering.patch
+          e4d55336cb682c241048facc23d23090ccd9c191f6d5f20ab6b3e6cb73ec6fc1  chatterino2-2.5.6-v5-hardening.patch
+          HASHES
+      - name: Clone upstream Chatterino 2.5.6 (no submodule build)
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch v2.5.6 https://github.com/Chatterino/chatterino2.git chatterino
+      - name: Validate sequential patch application
+        shell: bash
+        working-directory: chatterino
+        run: |
+          set -euo pipefail
+          for patch in \
+            chatterino2-2.5.6-audit-v2.patch \
+            chatterino2-2.5.6-v3-cache-key.patch \
+            chatterino2-2.5.6-v3-network-hardening.patch \
+            chatterino2-2.5.6-v3-channel-locks.patch \
+            chatterino2-2.5.6-v3-ratelimit-locks.patch \
+            chatterino2-2.5.6-v4-rendering.patch \
+            chatterino2-2.5.6-v5-hardening.patch; do
+            echo "Applying $patch"
+            git apply --check "../$patch"
+            git apply "../$patch"
+          done
+          git diff --check
+          grep -q 'eraseInsecureCredential' src/common/Credentials.cpp
+          grep -q 'canDecodeImage' src/messages/Image.cpp
+          grep -q 'expectedImageElements' tests/src/MessageLayoutContainer.cpp
+          grep -q 'PortableCredentials.cpp' tests/CMakeLists.txt
+          grep -q 'ImageDecodeLimits.cpp' tests/CMakeLists.txt
+          git diff --stat
+          echo "Seven patches apply; C++ compilation is NOT checked by this job."
