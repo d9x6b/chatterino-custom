@@ -6,6 +6,13 @@ on:
   # Launch a full Windows build only on explicit request. Staged patches
   # are validated separately by v3-fast-patch-check.yml on development.
   workflow_dispatch:
+  # Launch one combined v4+v5 build when its workflow is first prepared.
+  # All other patch/docs changes use fast CI, not a 1-hour Windows compile.
+  push:
+    branches:
+      - dev/v5-hardening
+    paths:
+      - ".github/workflows/build-chatterino-windows.yml"
 
 # Avoid older runs consuming Windows minutes when a newer build supersedes them.
 concurrency:
@@ -102,6 +109,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'V3 ratelimit-lock patch failed validation.' }
           git apply ../chatterino2-2.5.6-v3-ratelimit-locks.patch
           if ($LASTEXITCODE -ne 0) { throw 'V3 ratelimit-lock patch application failed.' }
+
+          # V4 and V5 are applied in this same build; only one EXE is produced.
+          $stagedPatches = @(
+            @{ Name = 'chatterino2-2.5.6-v4-rendering.patch'; Sha = 'f0f78dc5a506fb9ca33837af85322b5e2671911c0dac5128ed4ffb5f8d18ebf1' },
+            @{ Name = 'chatterino2-2.5.6-v5-hardening.patch'; Sha = 'e4d55336cb682c241048facc23d23090ccd9c191f6d5f20ab6b3e6cb73ec6fc1' }
+          )
+          foreach ($item in $stagedPatches) {
+            $name = $item.Name
+            $patchPath = (Resolve-Path "../$name").Path
+            $patchText = [System.IO.File]::ReadAllText($patchPath)
+            [System.IO.File]::WriteAllText(
+              $patchPath, $patchText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false)
+            )
+            $actualSha = (Get-FileHash $patchPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha -ne $item.Sha) {
+              throw "Patch integrity failed for ${name}: $actualSha"
+            }
+            git apply --check "../$name"
+            if ($LASTEXITCODE -ne 0) { throw "Patch apply --check failed: $name" }
+            git apply "../$name"
+            if ($LASTEXITCODE -ne 0) { throw "Applying patch failed: $name" }
+          }
+
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
 
@@ -206,7 +236,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'C++ compilation failed.' }
           if (-not (Test-Path bin/chatterino.exe)) { throw 'Compiled chatterino.exe was not found.' }
 
-      - name: Run v3 networking regression tests
+      - name: Run v3, v4 and v5 regression tests
         shell: pwsh
         working-directory: chatterino/build
         timeout-minutes: 10
@@ -214,8 +244,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:QT_QPA_PLATFORM = 'offscreen'
           if (-not (Test-Path bin/chatterino-test.exe)) { throw 'chatterino-test.exe missing.' }
-          & ./bin/chatterino-test.exe '--gtest_filter=NetworkCacheKey.*:NetworkLogURL.*'
-          if ($LASTEXITCODE -ne 0) { throw 'V3 networking regression tests failed.' }
+          & ./bin/chatterino-test.exe '--gtest_filter=NetworkCacheKey.*:NetworkLogURL.*:PortableCredentials.*:ImageDecodeLimits.*:*RtlReordering*'
+          if ($LASTEXITCODE -ne 0) { throw 'V3-V5 regression tests failed.' }
 
       - name: Report compilation cache statistics
         if: always()
@@ -252,8 +282,8 @@ jobs:
       - name: Create downloadable Windows package
         shell: pwsh
         run: |
-          Compress-Archive -Path chatterino/build/Chatterino2 -DestinationPath Chatterino-2.5.6-Custom-Windows-x64.zip -Force
-          if (-not (Test-Path Chatterino-2.5.6-Custom-Windows-x64.zip)) { throw 'Portable ZIP was not created.' }
+          Compress-Archive -Path chatterino/build/Chatterino2 -DestinationPath Chatterino-2.5.6-Custom-v5-Windows-x64.zip -Force
+          if (-not (Test-Path Chatterino-2.5.6-Custom-v5-Windows-x64.zip)) { throw 'Portable ZIP was not created.' }
 
       - name: Upload compiled Windows application
         uses: actions/upload-artifact@v4
