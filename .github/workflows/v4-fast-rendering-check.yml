@@ -60,7 +60,7 @@ jobs:
             git apply "../$patch"
           done
           git diff --check
-          grep -q 'previouslyVisible.erase(layout)' src/widgets/helper/ChannelView.cpp
+          grep -q 'this->messagesOnScreen_.swap(nextVisible)' src/widgets/helper/ChannelView.cpp
           grep -q 'this->animatedElements_' src/messages/layouts/MessageLayoutContainer.cpp
           grep -q 'expectedImageElements' tests/src/MessageLayoutContainer.cpp
           git diff --stat
