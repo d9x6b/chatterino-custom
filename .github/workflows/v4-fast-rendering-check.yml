@@ -1,0 +1,67 @@
+name: Chatterino v4 - Fast rendering patch validation
+
+# v4 is based on the staged v3 branch; no Windows build is triggered here.
+on:
+  push:
+    branches:
+      - dev/v4-rendering
+    paths:
+      - ".github/workflows/v4-fast-rendering-check.yml"
+      - "*.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v4-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Apply v3 and v4 rendering changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify inherited v3 patch digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<'HASHES' | sha256sum --check
+          446c60646f668dfe1463f1a08cd47abbdfa8fabfea1dbe3c2f2ec7788b02f2a1  chatterino2-2.5.6-audit-v2.patch
+          7c0891955c41c2614150220f9f4880ffc6bd99fcce8359c03aac0cda6219bc7b  chatterino2-2.5.6-v3-cache-key.patch
+          72dd308f2d68e044b8e4417b1b7e0f8e1f200b02fc8e7e20c933e5737394f4e9  chatterino2-2.5.6-v3-network-hardening.patch
+          af6c5d2b2196ada72f40e5593cfba6b65d41180da74f5b675b57103c7617a5f0  chatterino2-2.5.6-v3-channel-locks.patch
+          b38d18cc2e023110c8ad91e75d0b4cdcf009703174910989e22859109e748644  chatterino2-2.5.6-v3-ratelimit-locks.patch
+          HASHES
+          sha256sum chatterino2-2.5.6-v4-rendering.patch
+
+      - name: Checkout upstream Chatterino 2.5.6
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch v2.5.6 https://github.com/Chatterino/chatterino2.git chatterino
+
+      - name: Apply v3 foundation and v4 rendering patch
+        working-directory: chatterino
+        shell: bash
+        run: |
+          set -euo pipefail
+          for patch in \
+            chatterino2-2.5.6-audit-v2.patch \
+            chatterino2-2.5.6-v3-cache-key.patch \
+            chatterino2-2.5.6-v3-network-hardening.patch \
+            chatterino2-2.5.6-v3-channel-locks.patch \
+            chatterino2-2.5.6-v3-ratelimit-locks.patch \
+            chatterino2-2.5.6-v4-rendering.patch; do
+            echo "Validating $patch"
+            git apply --check "../$patch"
+            git apply "../$patch"
+          done
+          git diff --check
+          grep -q 'previouslyVisible.erase(layout)' src/widgets/helper/ChannelView.cpp
+          grep -q 'this->animatedElements_' src/messages/layouts/MessageLayoutContainer.cpp
+          grep -q 'expectedImageElements' tests/src/MessageLayoutContainer.cpp
+          git diff --stat
+          echo "Patch application and source assertions passed; no C++ compilation."
