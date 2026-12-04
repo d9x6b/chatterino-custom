@@ -38,7 +38,7 @@ jobs:
             'af6c5d2b2196ada72f40e5593cfba6b65d41180da74f5b675b57103c7617a5f0  chatterino2-2.5.6-v3-channel-locks.patch'
           )
           for item in "${expected[@]}"; do
-            printf '%s\\n' "$item" | sha256sum --check
+            printf '%s\n' "$item" | sha256sum --check
             checksum="${item%% *}"
             if ! grep -Fq "$checksum" .github/workflows/build-chatterino-windows.yml; then
               echo "::error::Windows workflow has a missing or stale patch checksum: $item"
@@ -65,7 +65,7 @@ jobs:
             chatterino2-2.5.6-v3-channel-locks.patch
           )
           for patch in "${patches[@]}"; do
-            printf 'Checking %s\\n' "$patch"
+            printf 'Checking %s\n' "$patch"
             git apply --check "../$patch"
             git apply "../$patch"
           done
