@@ -130,7 +130,7 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
                  shared->empty_ = true;
                  return;
              }
-@@ -564,25 +590,11 @@
+@@ -564,25 +590,12 @@
                  return;
              }
  
