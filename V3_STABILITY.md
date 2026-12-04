@@ -27,6 +27,15 @@ Status: **in Arbeit, nicht als Windows-Release bestätigt**. Dieser Zweig ist vo
 - Der automatische **schnelle Patch-Check** ist unter [v3-fast-patch-check.yml](https://github.com/d9x6b/chatterino-custom/actions/workflows/v3-fast-patch-check.yml) eingerichtet. Der erste Lauf [#47244295279](https://github.com/d9x6b/chatterino-custom/actions/runs/47244295279) war erfolgreich. Er validiert Patch-Reihenfolge und `git diff --check`, **kompiliert aber kein C++**.
 - Die Kanal-Sperren-Korrektur ist **nicht** Teil des bereits gestarteten gepinnten Windows-Testbuilds #47242432376. Sie ist für den **nächsten gebündelten** Windows-Build vorgesehen.
 
+## Vierte v3-Korrekturgruppe: Warnungen ohne Ratelimit-Sperre
+
+- `chatterino2-2.5.6-v3-ratelimit-locks.patch` wird **nach** dem Kanal-Sperren-Patch angewendet.
+- `TwitchIrcServer::prepareToSend` hält den `lastMessageMutex_` nur für die Ratelimit-Prüfung und das Aktualisieren der Zeitstempel. **Vor** `channel->addSystemMessage` gibt er den Mutex frei, weil die Nachrichtenverarbeitung wiederum andere Sendefunktionen aufrufen könnte.
+- Der Patch nutzt `std::unique_lock<std::mutex>`; das Verhalten der beiden vorhandenen Warn- und Rate-Limit-Regeln bleibt erhalten.
+- Ein erster Patch mit zu wenig Kontext scheiterte beim schnellen `git apply --check`. Die korrigierte Fassung enthält drei kleine Kontext-Hunks.
+- [Schneller v3-Test #47246664893](https://github.com/d9x6b/chatterino-custom/actions/runs/47246664893): **erfolgreich**, inklusive **fünf Patch-Hash-Prüfungen** und sequentieller Patch-Anwendung.
+- **Noch keine C++-Kompilierung dieser Änderung oder dazugehöriger Laufzeittest.** Der bislang laufende gepinnte v3-Windows-Build #47242432376 prüft weiterhin nur den früheren Code-Stand.
+
 ## Prüfsummen-Kontrolle und Build-Status (4. Dezember 2026)
 
 - Die Windows-PR-Prüfung [#47244302395](https://github.com/d9x6b/chatterino-custom/actions/runs/47244302395) schlug **vor der Kompilierung** fehl: Der erwartete SHA-256-Digest für `v3-channel-locks.patch` stimmte nicht mit der tatsächlich ausgecheckten Patchdatei überein. Das war eine veraltete Prüfsumme im Workflow, kein Code-Compile-Fehler.
@@ -45,7 +54,7 @@ Status: **in Arbeit, nicht als Windows-Release bestätigt**. Dieser Zweig ist vo
 
 ## Noch offen (bewusst kein voller Build)
 
-1. **Patchanwendung bestätigt:** Original-ZIP 2.5.6 → v2-Patch → v3-Cache-Key-Patch → v3-Netzwerk-Hardening-Patch → v3-Kanal-Sperren-Patch; lokaler `git apply --check` und schneller GitHub-Actions-Patch-Check erfolgreich.
+1. **Patchanwendung bestätigt:** Original-ZIP 2.5.6 → v2-Patch → v3-Cache-Key-Patch → v3-Netzwerk-Hardening-Patch → v3-Kanal-Sperren-Patch → v3-Ratelimit-Sperren-Patch; automatisches `git apply --check` und SHA-256-Abgleich erfolgreich.
 2. **Tests bauen und ausführen**, wenn die v3-Änderungen gebündelt wurden. Grüne v2-Builds bestätigen diesen neuen Patch noch nicht.
 3. Netzwerk-Timeouts, asynchrone Callback-Lebensdauer, Cachefehler und IRC-Reconnect-Pfade gezielt untersuchen.
 4. V3-Patches erst nach Review und erfolgreicher CI als produktive Windows-EXE veröffentlichen.
