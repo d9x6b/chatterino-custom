@@ -17,17 +17,27 @@ Status: **in Arbeit, nicht als Windows-Release bestätigt**. Dieser Zweig ist vo
 - Zwei weitere Qt-GTest-Testfälle unter `NetworkLogURL.*` decken URL-Bereinigung ab.
 - Die gesamte dreistufige Patchfolge wurde auf einer frischen lokalen Kopie der 2.5.6-Quellen mit `git apply --check` geprüft. **Qt-Komponenten und Windows-EXE wurden für v3 noch nicht erfolgreich kompiliert.**
 
+## Dritte v3-Korrekturgruppe: Kanalverwaltung
+
+- `chatterino2-2.5.6-v3-channel-locks.patch` wird **nach** dem Netzwerk-Hardening-Patch angewendet.
+- `TwitchIrcServer::forEachChannel` erstellt unter `channelMutex` einen Snapshot der aktiven `shared_ptr`-Kanäle. Die Aufrufer-Callbacks laufen außerhalb der Sperre, um reentrante Zugriffe und Deadlocks zu vermeiden.
+- `addGlobalSystemMessage` nutzt ebenfalls die Snapshot-Iteration; `dropSeventvChannel` führt mögliche `unsubscribe`-Callbacks nicht länger innerhalb der Kanallisten-Sperre aus.
+- Die Zerstörung eines Kanals synchronisiert das Entfernen seines Eintrags mit der übrigen Kanallisten-Verwaltung.
+- Nullprüfungen schützen die 7TV-Iteration vor unerwarteten Nicht-Twitch-Kanälen.
+- Der automatische **schnelle Patch-Check** ist unter [v3-fast-patch-check.yml](https://github.com/d9x6b/chatterino-custom/actions/workflows/v3-fast-patch-check.yml) eingerichtet. Der erste Lauf [#47244295279](https://github.com/d9x6b/chatterino-custom/actions/runs/47244295279) war erfolgreich. Er validiert Patch-Reihenfolge und `git diff --check`, **kompiliert aber kein C++**.
+- Die Kanal-Sperren-Korrektur ist **nicht** Teil des bereits gestarteten gepinnten Windows-Testbuilds #47242432376. Sie ist für den **nächsten gebündelten** Windows-Build vorgesehen.
+
 ## Reproduzierbarer Windows-Prüfbuild
 
 - Der PR [#1](https://github.com/d9x6b/chatterino-custom/pull/1) bleibt absichtlich im Entwurfsstatus.
 - [v3-one-shot-validation.yml](https://github.com/d9x6b/chatterino-custom/actions/workflows/v3-one-shot-validation.yml) ist auf `main` registriert und checkt den festen v3-Commit `6c405d7e814f70889b569274747ef6e77346e805` aus.
 - Er führt den **vollen Windows-Build** mit `BUILD_TESTS=ON` aus und filtert die Tests nach `NetworkCacheKey.*:NetworkLogURL.*`.
-- **Manueller Start erforderlich**, da über die vorhandene GitHub-Verbindung kein direkter Workflow-Dispatch verfügbar ist und Push-/PR-Ereignisse bisher keinen neuen Lauf ausgelöst haben: GitHub → Actions → `Chatterino v3 - Pinned Windows validation` → `Run workflow` → `main` → bestätigen.
+- Der gepinnte v3-Windows-Prüflauf [#47242432376](https://github.com/d9x6b/chatterino-custom/actions/runs/47242432376) wurde gestartet. Ein erfolgreicher Abschluss ist noch nicht bestätigt.
 - Nur ein vollständig grüner Build inklusive Tests und Artifact qualifiziert die EXE zum Windows-Praxistest.
 
 ## Noch offen (bewusst kein voller Build)
 
-1. **Patchanwendung bereits lokal geprüft:** Original-ZIP 2.5.6 → v2-Patch → v3-Cache-Key-Patch → v3-Netzwerk-Hardening-Patch; alle `git apply --check`-Prüfungen waren erfolgreich.
+1. **Patchanwendung bestätigt:** Original-ZIP 2.5.6 → v2-Patch → v3-Cache-Key-Patch → v3-Netzwerk-Hardening-Patch → v3-Kanal-Sperren-Patch; lokaler `git apply --check` und schneller GitHub-Actions-Patch-Check erfolgreich.
 2. **Tests bauen und ausführen**, wenn die v3-Änderungen gebündelt wurden. Grüne v2-Builds bestätigen diesen neuen Patch noch nicht.
 3. Netzwerk-Timeouts, asynchrone Callback-Lebensdauer, Cachefehler und IRC-Reconnect-Pfade gezielt untersuchen.
 4. V3-Patches erst nach Review und erfolgreicher CI als produktive Windows-EXE veröffentlichen.
@@ -36,7 +46,7 @@ Status: **in Arbeit, nicht als Windows-Release bestätigt**. Dieser Zweig ist vo
 
 - `main` bleibt auf der zuletzt erfolgreich gebauten v2-Konfiguration.
 - Änderungen werden auf `dev/v3-stability` gesammelt, statt nach jedem Commit eine vollständige Windows-EXE zu bauen.
-- Der Windows-Workflow startet automatisch nur bei Änderungen an seiner eigenen YAML-Datei auf `main`; sonst über **Actions → Run workflow**.
+- Der große Windows-Workflow startet nur über **Actions → Run workflow**. Pull-Request-Updates lösen keine zusätzlichen v3-Vollbuilds mehr aus. Der neue Linux-Patch-Check läuft dagegen automatisch bei Patch-Änderungen auf dem Entwicklungszweig.
 - Die Infrastruktur unterstützt Qt-Cache, Conan-Cache und MSVC-sccache; die Wirksamkeit der beiden neuen Caches wird beim nächsten vollständigen Lauf geprüft.
 - Bei dringenden Sicherheitskorrekturen darf ein außerplanmäßiger Build stattfinden.
 
