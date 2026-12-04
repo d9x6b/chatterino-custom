@@ -83,6 +83,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'V3 network-hardening patch failed validation.' }
           git apply ../chatterino2-2.5.6-v3-network-hardening.patch
           if ($LASTEXITCODE -ne 0) { throw 'V3 network-hardening patch application failed.' }
+
+          # Additional staged lock-safety fixes; not part of the pinned #3 run.
+          $locksPatch = (Resolve-Path ../chatterino2-2.5.6-v3-channel-locks.patch).Path
+          $locksText = [System.IO.File]::ReadAllText($locksPatch)
+          [System.IO.File]::WriteAllText($locksPatch, $locksText.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+          $locksSha = (Get-FileHash $locksPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($locksSha -ne '85f8905ea5d6bf3cd064fa44e9a02a0761ac5264a0b0d1c000cc869818104b70') {
+            throw "V3 channel-lock patch integrity check failed: $locksSha"
+          }
+          git apply --check ../chatterino2-2.5.6-v3-channel-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 channel-lock patch failed validation.' }
+          git apply ../chatterino2-2.5.6-v3-channel-locks.patch
+          if ($LASTEXITCODE -ne 0) { throw 'V3 channel-lock patch application failed.' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
 
