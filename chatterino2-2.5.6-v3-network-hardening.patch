@@ -1,0 +1,226 @@
+diff --git a/src/common/network/NetworkLogURL.hpp b/src/common/network/NetworkLogURL.hpp
+new file mode 100644
+index 0000000..c540d92
+--- /dev/null
++++ b/src/common/network/NetworkLogURL.hpp
+@@ -0,0 +1,20 @@
++// SPDX-FileCopyrightText: 2026 Contributors to Chatterino Custom
++//
++// SPDX-License-Identifier: MIT
++
++#pragma once
++
++#include <QUrl>
++
++namespace chatterino::network::detail {
++
++// URLs may contain OAuth tokens or other secrets in their query and userinfo.
++// This is *only* for log messages: never use this to issue network requests.
++inline QString safeLogURL(const QUrl &url)
++{
++    return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveQuery |
++                        QUrl::RemoveFragment)
++        .toString(QUrl::FullyEncoded);
++}
++
++}  // namespace chatterino::network::detail
+diff --git a/src/common/network/NetworkPrivate.cpp b/src/common/network/NetworkPrivate.cpp
+index f1a4eb6..62d1fa0 100644
+--- a/src/common/network/NetworkPrivate.cpp
++++ b/src/common/network/NetworkPrivate.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "Application.hpp"
+ #include "common/network/NetworkManager.hpp"
++#include "common/network/NetworkLogURL.hpp"
+ #include "common/network/NetworkResult.hpp"
+ #include "common/network/NetworkTask.hpp"
+ #include "common/QLogging.hpp"
+@@ -68,7 +69,8 @@ void loadCached(std::shared_ptr<NetworkData> &&data)
+     if (isAppAboutToQuit())
+     {
+         qCDebug(chatterinoHTTP)
+-            << "Skipping cached network load " << data->request.url()
++            << "Skipping cached network load "
++            << network::detail::safeLogURL(data->request.url())
+             << "because app is about to quit";
+         return;
+     }
+@@ -77,7 +79,8 @@ void loadCached(std::shared_ptr<NetworkData> &&data)
+     if (!app)
+     {
+         qCDebug(chatterinoHTTP)
+-            << "Skipping cached network load " << data->request.url()
++            << "Skipping cached network load "
++            << network::detail::safeLogURL(data->request.url())
+             << "because app is about to quit";
+         return;
+     }
+@@ -101,7 +104,8 @@ void loadCached(std::shared_ptr<NetworkData> &&data)
+     }
+ 
+     qCDebug(chatterinoHTTP).noquote() << data->typeString() << "[CACHED] 200"
+-                                      << data->request.url().toString();
++                                      << network::detail::safeLogURL(
++                                             data->request.url());
+ 
+     data->emitSuccess(
+         {NetworkResult::NetworkError::NoError, QVariant(200), bytes});
+@@ -177,7 +181,8 @@ void NetworkData::emitSuccess(NetworkResult &&result)
+                     if (isAppAboutToQuit())
+                     {
+                         qCDebug(chatterinoHTTP)
+-                            << "Success callback for" << url.toString()
++                            << "Success callback for"
++                            << network::detail::safeLogURL(url)
+                             << "skipped because we're about to quit";
+                         return;
+                     }
+@@ -188,7 +193,8 @@ void NetworkData::emitSuccess(NetworkResult &&result)
+                     if (timer.elapsed() > SLOW_HTTP_THRESHOLD)
+                     {
+                         qCWarning(chatterinoHTTP)
+-                            << "Slow HTTP success handler for" << url.toString()
++                            << "Slow HTTP success handler for"
++                            << network::detail::safeLogURL(url)
+                             << timer.elapsed()
+                             << "ms (threshold:" << SLOW_HTTP_THRESHOLD << "ms)";
+                     }
+@@ -214,7 +220,8 @@ void NetworkData::emitError(NetworkResult &&result)
+                     if (isAppAboutToQuit())
+                     {
+                         qCDebug(chatterinoHTTP)
+-                            << "Error callback for" << url.toString()
++                            << "Error callback for"
++                            << network::detail::safeLogURL(url)
+                             << "skipped because we're about to quit";
+                         return;
+                     }
+@@ -241,7 +248,8 @@ void NetworkData::emitFinally()
+                     if (isAppAboutToQuit())
+                     {
+                         qCDebug(chatterinoHTTP)
+-                            << "Finally callback for" << url.toString()
++                            << "Finally callback for"
++                            << network::detail::safeLogURL(url)
+                             << "skipped because we're about to quit";
+                         return;
+                     }
+diff --git a/src/common/network/NetworkTask.cpp b/src/common/network/NetworkTask.cpp
+index 9e32fd6..cfe70d5 100644
+--- a/src/common/network/NetworkTask.cpp
++++ b/src/common/network/NetworkTask.cpp
+@@ -7,6 +7,7 @@
+ #include "Application.hpp"
+ #include "common/network/NetworkManager.hpp"
+ #include "common/network/NetworkPrivate.hpp"
++#include "common/network/NetworkLogURL.hpp"
+ #include "common/network/NetworkResult.hpp"
+ #include "common/QLogging.hpp"
+ #include "singletons/Paths.hpp"
+@@ -145,14 +146,14 @@ void NetworkTask::logReply()
+     {
+         qCDebug(chatterinoHTTP).noquote()
+             << this->data_->typeString() << status
+-            << this->data_->request.url().toString();
++            << safeLogURL(this->data_->request.url());
+     }
+     else
+     {
+         qCDebug(chatterinoHTTP).noquote()
+             << this->data_->typeString()
+-            << this->data_->request.url().toString() << status
+-            << QString(this->data_->payload);
++            << safeLogURL(this->data_->request.url()) << status;
++        // Do not log request payloads: they may contain authentication secrets.
+     }
+ }
+ 
+@@ -162,7 +163,8 @@ void NetworkTask::writeToCache(const QByteArray &bytes) const
+         if (isAppAboutToQuit())
+         {
+             qCDebug(chatterinoHTTP)
+-                << "Skipping cache write for" << data->request.url()
++                << "Skipping cache write for"
++                << safeLogURL(data->request.url())
+                 << "because app is about to quit";
+             return;
+         }
+@@ -171,7 +173,8 @@ void NetworkTask::writeToCache(const QByteArray &bytes) const
+         if (!app)
+         {
+             qCDebug(chatterinoHTTP)
+-                << "Skipping cache write for" << data->request.url()
++                << "Skipping cache write for"
++                << safeLogURL(data->request.url())
+                 << "because app is null";
+             return;
+         }
+@@ -205,7 +208,7 @@ void NetworkTask::timeout()
+ 
+     qCDebug(chatterinoHTTP).noquote()
+         << this->data_->typeString() << "[timed out]"
+-        << this->data_->request.url().toString();
++        << safeLogURL(this->data_->request.url());
+ 
+     this->data_->emitError({NetworkResult::NetworkError::TimeoutError, {}, {}});
+     this->data_->emitFinally();
+@@ -225,10 +228,13 @@ void NetworkTask::finished()
+ 
+     if (reply->error() == QNetworkReply::OperationCanceledError)
+     {
+-        // Operation cancelled, most likely timed out
++        // The explicit timeout handler disconnects finished() before abort().
++        // Other cancellations must still complete their error/finally callbacks.
+         qCDebug(chatterinoHTTP).noquote()
+             << this->data_->typeString() << "[cancelled]"
+-            << this->data_->request.url().toString();
++            << safeLogURL(this->data_->request.url());
++        this->data_->emitError({reply->error(), status, reply->readAll()});
++        this->data_->emitFinally();
+         return;
+     }
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 1e5f797..3968d12 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -12,6 +12,7 @@ set(test_SOURCES
+     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkCommon.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkRequest.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkCacheKey.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/NetworkLogURL.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/NetworkResult.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/ChatterSet.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/HighlightPhrase.cpp
+diff --git a/tests/src/NetworkLogURL.cpp b/tests/src/NetworkLogURL.cpp
+new file mode 100644
+index 0000000..230b857
+--- /dev/null
++++ b/tests/src/NetworkLogURL.cpp
+@@ -0,0 +1,25 @@
++// Log sanitization must never reveal query credentials, userinfo or fragments.
++#include "common/network/NetworkLogURL.hpp"
++#include "Test.hpp"
++
++#include <QUrl>
++
++using namespace chatterino::network::detail;
++
++TEST(NetworkLogURL, StripsCredentialsQueryAndFragment)
++{
++    QUrl url(QStringLiteral(
++        "https://someone:password@example.test/emotes?access_token=secret#fragment"));
++    const auto safe = safeLogURL(url);
++
++    EXPECT_EQ(safe, QStringLiteral("https://example.test/emotes"));
++    EXPECT_FALSE(safe.contains(QStringLiteral("secret")));
++    EXPECT_FALSE(safe.contains(QStringLiteral("password")));
++    EXPECT_FALSE(safe.contains(QStringLiteral("fragment")));
++}
++
++TEST(NetworkLogURL, KeepsNonSensitivePathAndScheme)
++{
++    QUrl url(QStringLiteral("https://example.test/api/v2/images?q=details"));
++    EXPECT_EQ(safeLogURL(url), QStringLiteral("https://example.test/api/v2/images"));
++}
