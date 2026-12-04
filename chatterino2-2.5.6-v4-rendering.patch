@@ -97,7 +97,7 @@ diff --git a/src/messages/layouts/MessageLayoutContainer.cpp b/src/messages/layo
  
      this->line_ = 0;
      this->currentX_ = 0;
-@@ -120,15 +122,28 @@
+@@ -120,15 +122,27 @@
  
      if (this->anyReorderingDone_)
      {
@@ -122,7 +122,6 @@ diff --git a/src/messages/layouts/MessageLayoutContainer.cpp b/src/messages/layo
 +    // Only image-based layout elements can paint animated content.
 +    // Retain candidates while loading: a static-looking placeholder can
 +    // later become an animated image without rebuilding the layout.
-+    this->animatedElements_.reserve(this->elements_.size());
 +    for (const auto &element : this->elements_)
 +    {
 +        if (dynamic_cast<ImageLayoutElement *>(element.get()) != nullptr ||
@@ -135,7 +134,7 @@ diff --git a/src/messages/layouts/MessageLayoutContainer.cpp b/src/messages/layo
  
  void MessageLayoutContainer::addElement(MessageLayoutElement *element)
  {
-@@ -268,12 +283,12 @@
+@@ -268,12 +282,12 @@
  bool MessageLayoutContainer::paintAnimatedElements(QPainter &painter,
                                                     qreal yOffset) const
  {
@@ -146,7 +145,7 @@ diff --git a/src/messages/layouts/MessageLayoutContainer.cpp b/src/messages/layo
 -    }
 -    return anyAnimatedElement;
 +    bool anyAnimatedElement = false;
-+    for (const auto *element : this->animatedElements_)
++    for (auto *element : this->animatedElements_)
 +    {
 +        anyAnimatedElement |= element->paintAnimated(painter, yOffset);
 +    }
@@ -173,3 +172,36 @@ diff --git a/src/messages/layouts/MessageLayoutContainer.hpp b/src/messages/layo
       * A list of lines covering this message
       * A message that spans 3 lines in a view will have 3 elements in lines_
       * These lines hold no relation to the elements that are in this
+diff --git a/tests/src/MessageLayoutContainer.cpp b/tests/src/MessageLayoutContainer.cpp
+--- a/tests/src/MessageLayoutContainer.cpp
++++ b/tests/src/MessageLayoutContainer.cpp
+@@ -164,9 +164,26 @@
+         }
+     }
+ 
+-    ASSERT_EQ(got, expected) << got;
+-    ASSERT_EQ(container.textDirection_, expectedDirection) << got;
+-}
++    ASSERT_EQ(got, expected) << got;
++    ASSERT_EQ(container.textDirection_, expectedDirection) << got;
++
++    // Animated repaints must visit only image-based elements, in visual order.
++    std::vector<MessageLayoutElement *> expectedImageElements;
++    for (const auto &element : container.elements_)
++    {
++        if (dynamic_cast<ImageLayoutElement *>(element.get()) != nullptr ||
++            dynamic_cast<LayeredImageLayoutElement *>(element.get()) != nullptr)
++        {
++            expectedImageElements.push_back(element.get());
++        }
++    }
++    EXPECT_EQ(container.animatedElements_, expectedImageElements);
++
++    // Rebuilding a message must not retain dangling pointers to old elements.
++    container.beginLayout(ctx.width, ctx.scale, ctx.imageScale,
++                          {MessageFlag::Collapsed});
++    EXPECT_TRUE(container.animatedElements_.empty());
++}
+ 
+ INSTANTIATE_TEST_SUITE_P(
+     MessageLayoutContainer, MessageLayoutContainerTest,
