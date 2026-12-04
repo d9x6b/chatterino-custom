@@ -27,6 +27,14 @@ Status: **in Arbeit, nicht als Windows-Release bestätigt**. Dieser Zweig ist vo
 - Der automatische **schnelle Patch-Check** ist unter [v3-fast-patch-check.yml](https://github.com/d9x6b/chatterino-custom/actions/workflows/v3-fast-patch-check.yml) eingerichtet. Der erste Lauf [#47244295279](https://github.com/d9x6b/chatterino-custom/actions/runs/47244295279) war erfolgreich. Er validiert Patch-Reihenfolge und `git diff --check`, **kompiliert aber kein C++**.
 - Die Kanal-Sperren-Korrektur ist **nicht** Teil des bereits gestarteten gepinnten Windows-Testbuilds #47242432376. Sie ist für den **nächsten gebündelten** Windows-Build vorgesehen.
 
+## Prüfsummen-Kontrolle und Build-Status (4. Dezember 2026)
+
+- Die Windows-PR-Prüfung [#47244302395](https://github.com/d9x6b/chatterino-custom/actions/runs/47244302395) schlug **vor der Kompilierung** fehl: Der erwartete SHA-256-Digest für `v3-channel-locks.patch` stimmte nicht mit der tatsächlich ausgecheckten Patchdatei überein. Das war eine veraltete Prüfsumme im Workflow, kein Code-Compile-Fehler.
+- Der SHA-256-Digest wurde auf den vom Windows-Runner gemeldeten Wert `af6c5d2b2196ada72f40e5593cfba6b65d41180da74f5b675b57103c7617a5f0` korrigiert.
+- Der Schnelltest validiert jetzt auch die **Hash-Werte sämtlicher vier Patches** und prüft, dass der Windows-Workflow diese Digests verwendet. [Erweiterter Schnelltest #47245888740](https://github.com/d9x6b/chatterino-custom/actions/runs/47245888740) war erfolgreich.
+- Der gepinnte v3-Windows-Lauf [#47242432376](https://github.com/d9x6b/chatterino-custom/actions/runs/47242432376) enthält die ersten drei Patches; der Channel-Lock-Zusatzpatch ist noch nicht enthalten und wird erst nach gezielter Prüfung gemeinsam gebaut.
+- Der große Windows-Release-Workflow wurde auf **manuelle Auslösung** umgestellt; damit erzeugen Updates am offenen PR keine weiteren automatisch gestarteten Vollbuilds.
+
 ## Reproduzierbarer Windows-Prüfbuild
 
 - Der PR [#1](https://github.com/d9x6b/chatterino-custom/pull/1) bleibt absichtlich im Entwurfsstatus.
