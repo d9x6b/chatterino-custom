@@ -87,21 +87,17 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
  Frames::Frames()
  {
      DebugCount::increase(DebugObject::Image);
-@@ -200,12 +217,21 @@
- QList<Frame> readFrames(QImageReader &reader, const Url &url)
+@@ -201,12 +218,20 @@
  {
      QList<Frame> frames;
--    frames.reserve(reader.imageCount());
--
--    for (int index = 0; index < reader.imageCount(); ++index)
-+    const int frameCount = reader.imageCount();
+     const int frameCount = reader.imageCount();
 +    if (frameCount <= 0 || frameCount > 4096)
 +    {
 +        return frames;
 +    }
-+    frames.reserve(frameCount);
-+
-+    for (int index = 0; index < frameCount; ++index)
+     frames.reserve(frameCount);
+ 
+     for (int index = 0; index < frameCount; ++index)
      {
          auto pixmap = QPixmap::fromImageReader(&reader);
 -        if (!pixmap.isNull())
@@ -113,7 +109,7 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
          {
              // It seems that browsers have special logic for fast animations.
              // This implements Chrome and Firefox's behavior which uses
-@@ -227,8 +253,9 @@
+@@ -228,8 +253,9 @@
  
      if (frames.empty())
      {
@@ -125,7 +121,7 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
      }
  
      return frames;
-@@ -528,7 +555,7 @@
+@@ -552,7 +578,7 @@
              if (!reader.canRead())
              {
                  qCDebug(chatterinoImage)
@@ -134,14 +130,17 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
                  shared->empty_ = true;
                  return;
              }
-@@ -540,23 +567,11 @@
+@@ -564,25 +590,11 @@
                  return;
              }
  
--            // returns 1 for non-animated formats
--            if (reader.imageCount() <= 0)
+-            // Returns 1 for non-animated formats. Reuse this value when
+-            // checking decoded RAM consumption instead of re-querying it.
+-            const int frameCount = reader.imageCount();
+-            if (frameCount <= 0)
 +            // Validate frame count and pixel budget before decoding.
-+            if (!detail::canDecodeImage(size, reader.imageCount()))
++            const int frameCount = reader.imageCount();
++            if (!detail::canDecodeImage(size, frameCount))
              {
                  qCDebug(chatterinoImage)
 -                    << "Error: image has less than 1 frame "
@@ -152,7 +151,7 @@ diff --git a/src/messages/Image.cpp b/src/messages/Image.cpp
 -
 -            // use "double" to prevent int overflows
 -            if (double(size.width()) * double(size.height()) *
--                    double(reader.imageCount()) * 4.0 >
+-                    double(frameCount) * 4.0 >
 -                double(Image::maxBytesRam))
 -            {
 -                qCDebug(chatterinoImage) << "image too large in RAM";
