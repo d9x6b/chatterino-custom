@@ -1,14 +1,18 @@
 name: Chatterino 2.5.6 - Custom Windows Portable
 
-# A full Windows EXE is expensive: only workflow changes auto-build.
-# Source patches and regression tests can be batched; run manually from Actions.
+# A full Windows EXE is expensive: trigger manually or via targeted PRs.
+# Preserve the known-good v2 build on main while v3 is tested separately.
 on:
   workflow_dispatch:
-  push:
+  pull_request:
     branches:
       - main
     paths:
       - ".github/workflows/build-chatterino-windows.yml"
+      - "chatterino2-2.5.6-v3-cache-key.patch"
+      - "chatterino2-2.5.6-v3-network-hardening.patch"
+      - "chatterino2-2.5.6-audit-v2.patch"
+      - "ci-tests/**"
 
 # Avoid older runs consuming Windows minutes when a newer build supersedes them.
 concurrency:
