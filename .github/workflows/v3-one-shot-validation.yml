@@ -1,6 +1,7 @@
 name: Chatterino v3 - Pinned Windows validation
 
 # Builds run manually or once for a reviewed development pull request.
+# Triggered dedicated v3 CI validation after user confirmed execution.
 # Documentation-only commits do not trigger expensive Windows builds.
 on:
   workflow_dispatch:
