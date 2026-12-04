@@ -11,7 +11,7 @@ Status: **in Arbeit, nicht als Windows-Release bestätigt**. Dieser Zweig ist vo
 
 ## Noch offen (bewusst kein voller Build)
 
-1. Den Zusatzpatch nach dem v2-Patch auf die Originalquellen anwenden und `git apply --check` ausführen.
+1. **Patchanwendung bereits lokal geprüft:** Original-ZIP 2.5.6 → v2-Patch → v3-Cache-Key-Patch; beide `git apply --check`-Prüfungen waren erfolgreich.
 2. **Tests bauen und ausführen**, wenn die v3-Änderungen gebündelt wurden. Grüne v2-Builds bestätigen diesen neuen Patch noch nicht.
 3. Netzwerk-Timeouts, asynchrone Callback-Lebensdauer, Cachefehler und IRC-Reconnect-Pfade gezielt untersuchen.
 4. V3-Patches erst nach Review und erfolgreicher CI als produktive Windows-EXE veröffentlichen.
