@@ -1,0 +1,57 @@
+name: Chatterino v3 - Fast patch validation
+
+# Cheap, dependency-free preflight for staged source patches.
+# A green result here is NOT a successful C++ compilation or a release.
+on:
+  push:
+    branches:
+      - dev/v3-stability
+    paths:
+      - ".github/workflows/v3-fast-patch-check.yml"
+      - "*.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-fast-patch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Apply v2 and v3 source patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout staged patch inputs
+        uses: actions/checkout@v4
+
+      - name: Shallow clone official Chatterino v2.5.6
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch v2.5.6 \
+            https://github.com/Chatterino/chatterino2.git chatterino
+
+      - name: Validate and apply all patches in order
+        shell: bash
+        working-directory: chatterino
+        run: |
+          set -euo pipefail
+          patches=(
+            chatterino2-2.5.6-audit-v2.patch
+            chatterino2-2.5.6-v3-cache-key.patch
+            chatterino2-2.5.6-v3-network-hardening.patch
+            chatterino2-2.5.6-v3-channel-locks.patch
+          )
+          for patch in "${patches[@]}"; do
+            printf 'Checking %s\\n' "$patch"
+            git apply --check "../$patch"
+            git apply "../$patch"
+          done
+          git diff --check
+          grep -q 'NetworkCacheKey.cpp' tests/CMakeLists.txt
+          grep -q 'NetworkLogURL.cpp' tests/CMakeLists.txt
+          git diff --stat
+          echo "All staged patches apply cleanly. C++ was not compiled."
