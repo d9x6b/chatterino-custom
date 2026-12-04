@@ -1,18 +1,11 @@
 name: Chatterino 2.5.6 - Custom Windows Portable
 
-# Builds run manually or once for a reviewed development pull request.
-# Documentation-only commits do not trigger expensive Windows builds.
+# Full Windows releases are manual to prevent repeated 30-45 minute builds.
+# Lightweight patch checks run on development pushes.
 on:
+  # Launch a full Windows build only on explicit request. Staged patches
+  # are validated separately by v3-fast-patch-check.yml on development.
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/build-chatterino-windows.yml"
-      - "chatterino2-2.5.6-v3-cache-key.patch"
-      - "chatterino2-2.5.6-v3-network-hardening.patch"
-      - "chatterino2-2.5.6-audit-v2.patch"
-      - "ci-tests/**"
 
 # Avoid older runs consuming Windows minutes when a newer build supersedes them.
 concurrency:
