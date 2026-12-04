@@ -1,12 +1,19 @@
 name: Chatterino 2.5.6 - Custom Windows Portable
 
+# A full Windows EXE is expensive: only workflow changes auto-build.
+# Source patches and regression tests can be batched; run manually from Actions.
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - ".github/workflows/build-chatterino-windows.yml"
-      - "chatterino2-2.5.6-audit-v2.patch"
-      - "ci-tests/backoff.cpp"
+
+# Avoid older runs consuming Windows minutes when a newer build supersedes them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -66,6 +73,15 @@ jobs:
       - name: Activate MSVC build tools
         uses: ilammy/msvc-dev-cmd@v1.13.0
 
+      - name: Restore MSVC compilation cache (sccache)
+        uses: hendrikmuhs/ccache-action@v1.2.20
+        with:
+          variant: sccache
+          key: windows-2022-msvc-qt6.8.3-chatterino-v2.5.6-v1
+          max-size: 750M
+          append-timestamp: true
+          save: true
+
       - name: Regression test reconnect backoff (MSVC)
         shell: pwsh
         run: |
@@ -83,6 +99,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Conan installation failed.' }
           $scripts = python -c "import site,sys; print(site.USER_BASE + '\Python' + str(sys.version_info.major) + str(sys.version_info.minor) + '\Scripts')"
           $scripts | Out-File -FilePath $Env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Restore Conan package cache
+        uses: actions/cache@v4.3.0
+        with:
+          path: ~/.conan2
+          key: windows-2022-msvc-conan2.33.0-qt6.8.3-chatterino-v2.5.6-v1
 
       - name: Install C++ dependencies
         shell: pwsh
@@ -112,11 +134,14 @@ jobs:
           }
           Get-Command cl.exe -ErrorAction Stop | Select-Object -ExpandProperty Source
           Get-Command nmake.exe -ErrorAction Stop | Select-Object -ExpandProperty Source
+          Get-Command sccache.exe -ErrorAction Stop | Select-Object -ExpandProperty Source
           $configureArgs = @(
             '-S', '..',
             '-B', '.',
             '-G', 'NMake Makefiles',
             '-DCMAKE_BUILD_TYPE=Release',
+            '-DCMAKE_C_COMPILER_LAUNCHER=sccache',
+            '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache',
             "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain",
             '-DUSE_PRECOMPILED_HEADERS=ON',
             '-DBUILD_WITH_CRASHPAD=OFF',
@@ -131,6 +156,14 @@ jobs:
           & nmake /S /NOLOGO
           if ($LASTEXITCODE -ne 0) { throw 'C++ compilation failed.' }
           if (-not (Test-Path bin/chatterino.exe)) { throw 'Compiled chatterino.exe was not found.' }
+
+      - name: Report compilation cache statistics
+        if: always()
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            sccache --show-stats
+          }
 
       - name: Package portable EXE and required DLLs
         shell: pwsh
