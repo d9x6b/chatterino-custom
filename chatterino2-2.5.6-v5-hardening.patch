@@ -178,14 +178,14 @@ diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -47,6 +47,8 @@
-     \${CMAKE_CURRENT_LIST_DIR}/src/Commands.cpp
-     \${CMAKE_CURRENT_LIST_DIR}/src/FlagsEnum.cpp
-     \${CMAKE_CURRENT_LIST_DIR}/src/MessageLayoutContainer.cpp
-+    \${CMAKE_CURRENT_LIST_DIR}/src/PortableCredentials.cpp
-+    \${CMAKE_CURRENT_LIST_DIR}/src/ImageDecodeLimits.cpp
-     \${CMAKE_CURRENT_LIST_DIR}/src/CancellationToken.cpp
-     \${CMAKE_CURRENT_LIST_DIR}/src/Plugins.cpp
-     \${CMAKE_CURRENT_LIST_DIR}/src/TwitchIrc.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/Commands.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/FlagsEnum.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/MessageLayoutContainer.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/PortableCredentials.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/src/ImageDecodeLimits.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/CancellationToken.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/Plugins.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/src/TwitchIrc.cpp
 diff --git a/tests/src/PortableCredentials.cpp b/tests/src/PortableCredentials.cpp
 new file mode 100644
 --- /dev/null
